@@ -6,14 +6,14 @@
 #   makepkg              # samo izgradi lanwave-<ver>-<arch>.pkg.tar.zst
 
 pkgname=lanwave
-pkgver=2.0.0
+pkgver=2.1.0
 pkgrel=1
 pkgdesc='LAN/network chat for local networks (Qt6, P2P + dedicated server, plugins)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Kosava/LanWave'
 license=('GPL-3.0-or-later')
-depends=('openssl' 'qt6-base' 'qt6-svg' 'qt6-multimedia' 'libx11' 'hicolor-icon-theme')
-makedepends=('cmake' 'ninja')
+depends=('libdatachannel' 'opus' 'webrtc-audio-processing-1' 'openssl' 'qt6-base' 'qt6-svg' 'qt6-multimedia' 'libx11' 'hicolor-icon-theme')
+makedepends=('cmake' 'ninja' 'git')
 optdepends=('qt6-multimedia-ffmpeg: audio backend for sounds and voice messages'
             'qt6-multimedia-gstreamer: alternative audio backend')
 options=('!debug')

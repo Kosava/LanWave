@@ -1247,7 +1247,7 @@ void MainWindow::onVoiceMessageReady(const QString &target, const QString &recor
         room = getOrCreatePrivateRoom(target, displayNameFor(target), false);
     } else {
         for (const Peer &p : m_um->allPeers())
-            if (!m_blocked.contains(p.clientId)) recipients << p.clientId;
+            if (p.canReceiveFiles && !m_blocked.contains(p.clientId)) recipients << p.clientId;
         channelKey = target;
         room = m_tabs->getChannel(target);
     }

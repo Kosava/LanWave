@@ -1,6 +1,6 @@
 # LanWave protokol 2
 
-Važeći opis za verziju 2.0. Nije kompatibilan sa 1.x.
+Važeći opis za verzije 2.x. Nije kompatibilan sa 1.x.
 
 ## Šta štiti, a šta ne
 
@@ -86,7 +86,7 @@ dok ih korisnik sam ne uključi. Avatar ide posebnom porukom.
 | `tunnel`, `roster`, `ack` | samo između klijenta i servera |
 | `board_post`, `board_sync` | objave |
 | `ping`, `pong`, `heartbeat`, `bye`, `error` | održavanje veze |
-| `call_*` | rezervisano za pozive (3.0) |
+| `call_*` | pozivi, vidi dole |
 
 \* Bez polja `channel` poruka pripada privatnom razgovoru.
 
@@ -134,7 +134,21 @@ Stari razgovori ostaju u istoriji i pretrazi. Pošto stari ID ničim nije dokaza
 novim; ručno spajanje razgovora još ne postoji. Spisak blokiranih i omiljenih
 korisnika iz 1.x zato takođe ne važi za nove ID-jeve.
 
-## Pozivi (3.0)
+## Pozivi (od 2.1)
 
-Dogovor o pozivu ide istom vezom ili tunelom između dva proverena ID-ja, uključujući otisak WebRTC ključa.
-Zvuk i slika idu direktno između uređaja, bez spoljnih servera.
+Dogovor o pozivu ide istom vezom ili tunelom između dva proverena ID-ja. Zvuk ide direktno između uređaja
+(WebRTC, Opus, šifrovano preko DTLS-SRTP), bez spoljnih servera, pa radi samo unutar lokalne mreže.
+Opis veze (`sdp`) nosi i otisak DTLS ključa. Pošto stiže proverenom vezom, ni zvuk ne može da se presretne.
+
+| Tip | Polja |
+|---|---|
+| `call_offer` | `call_id`, `sdp`, `media` (`audio`) |
+| `call_ringing` | `call_id` |
+| `call_answer` | `call_id`, `sdp` |
+| `call_end` | `call_id`, `reason`: `hangup`, `declined`, `busy`, `timeout`, `failed` ili `unsupported` |
+
+- Uređaj koji ume da primi poziv ima `calls` u polju `caps` poruke `hello`. Bez `files` mu se ne nude fajlovi.
+- SDP se šalje odjednom, sa svim adresama. Pozvani otvara vezu i mikrofon tek kad korisnik prihvati.
+- Samo drugi učesnik istog poziva može da ga promeni ili prekine.
+- Ako se dvoje pozovu istovremeno, važi poziv uređaja sa manjim ID-jem, a drugi ga odmah prihvata.
+- Poziv zvoni najviše 45 s. Od prihvatanja do zvuka sme da prođe najviše 20 s.
