@@ -91,6 +91,7 @@ public:
     void setVoiceRecordingUi(bool recording, int elapsedSeconds = 0);
     void setVoiceButtonEnabled(bool enabled);
 
+    bool hasMessage(const QString &id) const { return !id.isEmpty() && m_registry.contains(id); }
     const QHash<QString, MessageEntry> &registry() const { return m_registry; }
     const QStringList &pinnedIds() const { return m_pinnedIds; }
     QTextBrowser *historyView() const { return m_history; }
@@ -105,6 +106,8 @@ public:
     QToolButton *boldButton() const { return m_boldBtn; }
     QToolButton *italicButton() const { return m_italicBtn; }
     void submitForTest() { submit(); }
+    void activateLinkForTest(const QUrl &url) { onAnchorClicked(url); }
+    QString currentVoiceId() const { return m_currentVoiceId; }
     void startReplyForTest(const QString &id) { startReply(id); }
 
 signals:
@@ -217,6 +220,7 @@ public:
     QStringList privateIds() const { return m_privateTabs.keys(); }
 
     void markUnread(ChatRoomWidget *room, bool mentioned = false);
+    void markCurrentRead() { onCurrentChanged(currentIndex()); }
     QString baseTitle(QWidget *w) const { return m_baseTitles.value(w); }
     VoiceRecorder *voiceRecorder() const { return m_recorder; }
 

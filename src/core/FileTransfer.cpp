@@ -4,10 +4,27 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QtEndian>
 
 namespace bc {
+
+QString imageExtension(const QString &path) {
+    QImageReader reader(path);
+    reader.setDecideFormatFromContent(true);
+    const QByteArray format = reader.format().toLower();
+    static const QList<QByteArray> allowed{"png", "jpg", "jpeg", "bmp", "gif", "webp"};
+    if (!allowed.contains(format) || !reader.canRead()) return {};
+    return format == "jpeg" ? QStringLiteral("jpg") : QString::fromLatin1(format);
+}
+
+static bool isWave(const QString &path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QByteArray head = f.read(12);
+    return head.startsWith("RIFF") && head.endsWith("WAVE") && head.size() == 12;
+}
 
 // ===================================================================== FileSendTask
 FileSendTask::FileSendTask(const QString &transferId, const QString &filepath, const QString &senderId,
@@ -178,8 +195,20 @@ void FileReceiveServer::finishSession(QTcpSocket *s) {
     Session *sess = m_sessions.value(s);
     if (!sess) return;
     const QString tid = sess->transferId;
+    const bool flushed = sess->file.flush();
+    if (flushed && sess->kind != Kind::File) {
+        const QString ext = sess->kind == Kind::Voice ? (isWave(sess->file.fileName()) ? QStringLiteral("wav") : QString())
+                                                      : imageExtension(sess->file.fileName());
+        if (ext.isEmpty()) {
+            fail(s, tid, QStringLiteral("Sadržaj ne odgovara najavljenoj vrsti fajla - odbijeno"));
+            return;
+        }
+        QString suffix = QFileInfo(sess->fileName).suffix().toLower();
+        if (suffix == QLatin1String("jpeg")) suffix = QStringLiteral("jpg");
+        if (suffix != ext) sess->fileName += QLatin1Char('.') + ext;
+    }
     const QString path = uniquePath(m_dir, sess->fileName);
-    if (path.isEmpty() || !sess->file.flush() || !sess->file.rename(path)) {
+    if (path.isEmpty() || !flushed || !sess->file.rename(path)) {
         fail(s, tid, QStringLiteral("Ne mogu da sačuvam fajl: %1").arg(
             path.isEmpty() ? QStringLiteral("Nema slobodnog imena") : sess->file.errorString()));
         return;
@@ -222,11 +251,18 @@ void FileReceiveServer::onReadyRead(QTcpSocket *s) {
             fail(s, tid, QStringLiteral("Nekompletan ili neispravan header transfera"));
             return;
         }
-        if (m_requireExpected && !m_expected.remove(tid)) {
+        const bool known = m_expected.contains(tid);
+        const Expected expected = m_expected.take(tid);
+        if (m_requireExpected && !known) {
             fail(s, tid, QStringLiteral("Nepoznat ili neodobren transfer - odbijeno"));
             return;
         }
         sess->transferId = tid;
+        if (expected.size >= 0 && size != expected.size) {
+            fail(s, tid, QStringLiteral("Veličina fajla se ne slaže sa ponudom - odbijeno"));
+            return;
+        }
+        sess->kind = expected.kind;
         sess->size = size;
         sess->fileName = safeFileName(rawName);
         sess->file.setFileTemplate(QDir(m_dir).filePath(QStringLiteral(".lanwave-XXXXXX.part")));

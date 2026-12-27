@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "Pilih avatar",
   "settings.save_history": "Simpan riwayat obrolan antar sesi (saluran dan obrolan pribadi)",
   "settings.server_host": "Host server:",
-  "settings.server_note": "Catatan: server harus berjalan (Host Sesi atau mandiri dengan 'python -m core.network_server') agar klien dapat terhubung.",
+  "settings.server_note": "Catatan: server harus berjalan (Host Sesi atau mandiri dengan 'lanwave-server') agar klien dapat terhubung.",
   "settings.server_port": "Port server:",
   "settings.show_unread": "Tampilkan indikator pesan belum dibaca pada tab (🔵/🔴)",
   "settings.sound_enabled": "Aktifkan notifikasi suara (pesan baru / sebutan / buzz)",

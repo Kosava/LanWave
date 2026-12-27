@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "アバターを選択",
   "settings.save_history": "セッション間でチャット履歴を保存する(チャンネルとプライベートチャット)",
   "settings.server_host": "サーバーホスト:",
-  "settings.server_note": "注意: クライアントが接続するには、サーバーが起動している必要があります(ホストセッション、またはスタンドアロンで 'python -m core.network_server' を実行)。",
+  "settings.server_note": "注意: クライアントが接続するには、サーバーが起動している必要があります(ホストセッション、またはスタンドアロンで 'lanwave-server' を実行)。",
   "settings.server_port": "サーバーポート:",
   "settings.show_unread": "タブに未読メッセージインジケーターを表示 (🔵/🔴)",
   "settings.sound_enabled": "サウンド通知を有効にする(新着メッセージ / 言及 / Buzz)",

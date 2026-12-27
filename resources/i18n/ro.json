@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "Alege avatar",
   "settings.save_history": "Salvează istoricul chatului între sesiuni (canale și conversații private)",
   "settings.server_host": "Gazdă server:",
-  "settings.server_note": "Notă: serverul trebuie să fie pornit (Sesiune gazdă sau independent 'python -m core.network_server') pentru ca clienții să se conecteze.",
+  "settings.server_note": "Notă: serverul trebuie să fie pornit (Sesiune gazdă sau independent 'lanwave-server') pentru ca clienții să se conecteze.",
   "settings.server_port": "Port server:",
   "settings.show_unread": "Afișează indicatorul de mesaje necitite pe file (🔵/🔴)",
   "settings.sound_enabled": "Activează notificările sonore (mesaj nou / mențiune / buzz)",

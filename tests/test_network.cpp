@@ -2,6 +2,8 @@
 #include <QTemporaryDir>
 #include <QUdpSocket>
 #include <QRandomGenerator>
+#include <QBuffer>
+#include <QImage>
 #include <QJsonDocument>
 
 #include "config/Constants.h"
@@ -224,6 +226,102 @@ private slots:
         srv.stop();
     }
 
+    static int freePort() {
+        QTcpServer probe;
+        return probe.listen(QHostAddress::LocalHost, 0) ? probe.serverPort() : 0;
+    }
+
+    void server_requires_login_and_sets_sender() {
+        const int port = freePort();
+        ChatServer srv(port);
+        QVERIFY(srv.start());
+        Client a("id-a", "Ana", port), b("id-b", "Bora", port);
+        a.net->start();
+        b.net->start();
+        QTRY_VERIFY(a.um->getPeer("id-b") && b.um->getPeer("id-a"));
+        QSignalSpy priv(b.net, &INetwork::privateMessageReceived), chat(b.net, &INetwork::chatMessageReceived);
+
+        QTcpSocket raw;
+        raw.connectToHost("127.0.0.1", port);
+        QVERIFY(raw.waitForConnected(2000));
+        raw.write(toLine({{"type", MSG_PRIVATE}, {"id", "id-a"}, {"target_id", "id-b"}, {"text", "lažno"}}));
+        a.net->sendChatMessage(MAIN_CHANNEL, "tajna");
+        QTRY_COMPARE(chat.count(), 1);
+        QCOMPARE(priv.count(), 0);
+        QCOMPARE(raw.bytesAvailable(), 0);   // bez prijave se ništa ne čuje
+
+        raw.write(toLine({{"type", MSG_HELLO}, {"id", "id-e"}, {"nickname", "Eva"}}));
+        raw.write(toLine({{"type", MSG_ROSTER}, {"id", "id-a"}, {"peers", QJsonArray()}}));
+        raw.write(toLine({{"type", MSG_PRIVATE}, {"id", "id-a"}, {"target_id", "id-b"}, {"text", "x"}}));
+        QTRY_COMPARE(priv.count(), 1);
+        QCOMPARE(priv.first().first().toString(), QString("id-e"));
+        QVERIFY(b.net->fileRelayPort() > 0);   // lažni roster nije prosleđen
+
+        QTcpSocket thief;
+        thief.connectToHost("127.0.0.1", port);
+        QVERIFY(thief.waitForConnected(2000));
+        QSignalSpy closed(&thief, &QTcpSocket::disconnected);
+        thief.write(toLine({{"type", MSG_HELLO}, {"id", "id-b"}, {"nickname", "Bora"}}));
+        QTRY_COMPARE(closed.count(), 1);
+        QVERIFY(b.net->isConnected());
+
+        raw.abort();   // nagli prekid bez BYE
+        QTRY_COMPARE(b.um->getPeer("id-e")->status, STATUS_OFFLINE);
+    }
+
+    void server_presence_follows_heartbeat() {
+        const int port = freePort();
+        ChatServer srv(port);
+        srv.setTimeouts(600, 300, 50);
+        QVERIFY(srv.start());
+        Client a("id-a", "Ana", port), b("id-b", "Bora", port);
+        a.net->setHeartbeat(100, 600);
+        b.net->setHeartbeat(100, 600);
+        a.net->start();
+        b.net->start();
+        QTRY_VERIFY(a.um->getPeer("id-b"));
+        QTcpSocket idle, silent;
+        idle.connectToHost("127.0.0.1", port);
+        silent.connectToHost("127.0.0.1", port);
+        QVERIFY(idle.waitForConnected(2000) && silent.waitForConnected(2000));
+        silent.write(toLine({{"type", MSG_HELLO}, {"id", "id-s"}, {"nickname", "Tihi"}}));
+        QTRY_VERIFY(a.um->getPeer("id-s"));
+        QSignalSpy drops(a.net, &INetwork::connectionStateChanged);
+        QTest::qWait(1500);
+        QCOMPARE(drops.count(), 0);
+        QCOMPARE(a.um->getPeer("id-b")->status, STATUS_ONLINE);
+        QCOMPARE(a.um->getPeer("id-s")->status, STATUS_OFFLINE);
+        QCOMPARE(srv.clientCount(), 2);   // neprijavljena i nema veza su zatvorene
+        auto *timer = a.um->findChild<QTimer *>();
+        QVERIFY(!timer || !timer->isActive());
+    }
+
+    void client_leaves_unresponsive_server() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        Client a("id-a", "Ana", server.serverPort());
+        a.net->setHeartbeat(50, 300);
+        QSignalSpy state(a.net, &INetwork::connectionStateChanged);
+        a.net->start();
+        QTRY_COMPARE(state.count(), 2);
+        QCOMPARE(state.last().first().toBool(), false);
+    }
+
+    void p2p_connection_has_one_identity() {
+        UserManager um("ja");
+        P2PNetwork n(&um, "ja", "Ja", "127.0.0.1");
+        um.upsertPeer("ana", "Ana", "10.9.9.9", 1);
+        QSignalSpy chat(&n, &INetwork::chatMessageReceived);
+        QTcpSocket raw;
+        raw.connectToHost("127.0.0.1", n.listenPort());
+        QVERIFY(raw.waitForConnected(2000));
+        raw.write(toLine({{"type", MSG_CHAT}, {"id", "eva"}, {"text", "1"}}));
+        raw.write(toLine({{"type", MSG_CHAT}, {"id", "ana"}, {"text", "2"}}));
+        raw.write(toLine({{"type", MSG_CHAT}, {"id", "eva"}, {"text", "3"}}));
+        QTRY_COMPARE(chat.count(), 2);
+        QCOMPARE(chat.last().at(2).toString(), QString("3"));
+    }
+
     void server_drops_client_that_never_sends_newline() {
         QTcpServer probe;
         QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
@@ -287,6 +385,48 @@ private slots:
         tx2.start();
         QTRY_COMPARE_WITH_TIMEOUT(fin2.count(), 1, 5000);
         QVERIFY(QFileInfo::exists(dst.filePath("nepozvan.bin")));
+    }
+
+    void file_must_match_offer_data() {
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<qint64>("offered");
+        QTest::addColumn<int>("kind");
+        QTest::addColumn<QString>("saved");
+        const auto image = int(FileReceiveServer::Kind::Image), voice = int(FileReceiveServer::Kind::Voice);
+        QByteArray png;
+        QBuffer buf(&png);
+        QVERIFY(buf.open(QIODevice::WriteOnly));
+        QImage pix(4, 4, QImage::Format_RGB32);
+        pix.fill(Qt::red);
+        QVERIFY(pix.save(&buf, "PNG"));
+        const QByteArray wav = "RIFF1234WAVEfmt ";
+        QTest::newRow("veličina") << png << qint64(1) << image << QString();
+        QTest::newRow("nije slika") << QByteArray("MZ program") << qint64(10) << image << QString();
+        QTest::newRow("slika") << png << qint64(png.size()) << image << "x.exe.png";
+        QTest::newRow("nije glas") << png << qint64(png.size()) << voice << QString();
+        QTest::newRow("glas") << wav << qint64(wav.size()) << voice << "x.exe.wav";
+        QTest::newRow("običan fajl") << wav << qint64(wav.size()) << int(FileReceiveServer::Kind::File) << "x.exe";
+    }
+
+    void file_must_match_offer() {
+        QFETCH(QByteArray, body);
+        QFETCH(qint64, offered);
+        QFETCH(int, kind);
+        QFETCH(QString, saved);
+        QTemporaryDir src, dst;
+        QFile f(src.filePath("x.exe"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(body);
+        f.close();
+        FileReceiveServer rx(dst.path());
+        const int port = rx.start();
+        rx.expect("t", offered, FileReceiveServer::Kind(kind));
+        QSignalSpy fin(&rx, &FileReceiveServer::finished), failed(&rx, &FileReceiveServer::transferFailed);
+        FileSendTask tx("t", f.fileName(), "me", "127.0.0.1", port);
+        tx.start();
+        QTRY_COMPARE(fin.count() + failed.count(), 1);
+        const QStringList files = QDir(dst.path()).entryList(QDir::Files | QDir::Hidden);
+        QCOMPARE(files, saved.isEmpty() ? QStringList() : QStringList{saved});
     }
 
     void file_partial_transfer_data() {

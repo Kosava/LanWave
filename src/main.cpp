@@ -53,7 +53,6 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    bc::migrateLegacyData();
     bc::ensureResources();
     app.setWindowIcon(QIcon(":/icons/lanwave.svg"));
     app.setDesktopFileName("lanwave");

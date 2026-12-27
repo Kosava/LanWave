@@ -23,10 +23,6 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test_plugins.cpp)
     endif()
 endif()
 
-# Interop alat (C++ klijent/server za testiranje protiv Python verzije)
-add_executable(interop_client interop_client.cpp)
-target_link_libraries(interop_client PRIVATE lanwave_lib)
-
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET lanwave)
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)

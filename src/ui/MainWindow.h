@@ -71,6 +71,7 @@ public:
     QString renderChatExportTxt(const QString &label, const QJsonArray &entries) const;
     QString renderChatExportHtml(const QString &label, const QJsonArray &entries) const;
     bool exportCurrentChatTo(const QString &path, const QString &fmt);
+    void openSearchResult(const QString &scope, const QString &roomKey, const QString &text) { onGlobalSearchResult(scope, roomKey, text); }
     void toggleWindowVisibility();
     void showAndRaise();
     void applyGlobalHotkey();

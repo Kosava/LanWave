@@ -134,11 +134,13 @@ QString linkifyLine(const QString &line) {
     while (it.hasNext()) {
         const auto m = it.next();
         out += htmlEscape(line.mid(last, m.capturedStart() - last));
-        const QString part = m.captured(1);
+        QString part = m.captured(1);
+        // Zvezdice i interpunkcija na kraju pripadaju tekstu, ne adresi.
+        while (!part.isEmpty() && QStringLiteral("*.,;:!?").contains(part.back())) part.chop(1);
         const QString href = part.startsWith(QLatin1String("http"), Qt::CaseInsensitive) ? part : "http://" + part;
         out += QStringLiteral("<a href=\"%1\" style=\"color:#3f6fb0; text-decoration:underline;\">%2</a>")
                    .arg(htmlEscape(href), htmlEscape(part));
-        last = m.capturedEnd();
+        last = m.capturedStart() + part.size();
     }
     out += htmlEscape(line.mid(last));
     return out;
@@ -179,7 +181,21 @@ bool textMentionsEveryone(const QString &text) {
     return re.match(text).hasMatch();
 }
 
-QString processLine(const QString &line) { return highlightEveryone(applyLiteMarkdown(linkifyLine(line))); }
+QString processLine(const QString &line) {
+    // Gotovi linkovi se sklanjaju dok traje markdown, da '*' u adresi ne pokvari HTML.
+    static const QRegularExpression link(QStringLiteral("<a href=.*?</a>"));
+    static const QRegularExpression ph(QStringLiteral("\\x{0}LINK(\\d+)\\x{0}"));
+    QStringList links;
+    QString clean = line;
+    clean.remove(QChar(0));   // oznake mesta ne smeju da stignu iz poruke
+    const QString masked = replaceAll(linkifyLine(clean), link, [&](const QRegularExpressionMatch &m) {
+        links << m.captured(0);
+        return QString(QChar(0)) + "LINK" + QString::number(links.size() - 1) + QChar(0);
+    });
+    return replaceAll(highlightEveryone(applyLiteMarkdown(masked)), ph, [&](const QRegularExpressionMatch &m) {
+        return links.value(m.captured(1).toInt());
+    });
+}
 
 QString renderBodyWithQuotes(const QString &text) {
     const QStringList lines = text.split('\n');

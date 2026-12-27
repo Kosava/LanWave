@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "अवतार चुनें",
   "settings.save_history": "सेशन के बीच चैट इतिहास सहेजें (चैनल और निजी चैट)",
   "settings.server_host": "सर्वर होस्ट:",
-  "settings.server_note": "ध्यान दें: क्लाइंट्स को जुड़ने के लिए सर्वर चालू होना चाहिए (होस्ट सेशन या स्टैंडअलोन 'python -m core.network_server')।",
+  "settings.server_note": "ध्यान दें: क्लाइंट्स को जुड़ने के लिए सर्वर चालू होना चाहिए (होस्ट सेशन या स्टैंडअलोन 'lanwave-server')।",
   "settings.server_port": "सर्वर पोर्ट:",
   "settings.show_unread": "टैब्स पर न पढ़े गए संदेश का संकेतक दिखाएं (🔵/🔴)",
   "settings.sound_enabled": "ध्वनि सूचनाएं चालू करें (नया संदेश / मेंशन / बज़)",

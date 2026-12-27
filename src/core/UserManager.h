@@ -49,6 +49,8 @@ public:
 
     QString myClientId() const { return m_myId; }
     void checkTimeouts();   // javno radi testova
+    // U server modu prisutnost javlja server, pa tajmaut otkrivanja ne važi.
+    void setTimeoutsEnabled(bool on) { on ? m_timer.start() : m_timer.stop(); }
 
 signals:
     void userJoined(const QString &clientId);

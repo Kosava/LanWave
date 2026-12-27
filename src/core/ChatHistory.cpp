@@ -1,9 +1,6 @@
 #include "ChatHistory.h"
+#include "JsonStore.h"
 
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QJsonDocument>
 #include <algorithm>
 
 namespace bc {
@@ -11,24 +8,16 @@ namespace bc {
 ChatHistoryManager::ChatHistoryManager(const QString &storagePath) : m_path(storagePath) { load(); }
 
 void ChatHistoryManager::load() {
-    QFile f(m_path);
-    if (!f.exists() || !f.open(QIODevice::ReadOnly)) return;
-    QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject()) return;
-    const QJsonObject o = doc.object();
+    const QJsonObject o = loadJson(m_path, JsonRoot::Object).object();
     m_channels = o.value(QStringLiteral("channels")).toObject();
     m_private = o.value(QStringLiteral("private")).toObject();
 }
 
 void ChatHistoryManager::save() const {
-    QDir().mkpath(QFileInfo(m_path).absolutePath());
-    QFile f(m_path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
     QJsonObject root;
     root.insert(QStringLiteral("channels"), m_channels);
     root.insert(QStringLiteral("private"), m_private);
-    f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    saveJson(m_path, QJsonDocument(root));
 }
 
 static QJsonArray trimmed(QJsonArray a) {

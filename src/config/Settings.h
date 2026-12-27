@@ -7,8 +7,6 @@
 
 namespace bc {
 
-// Jednokratno premešta stare podatke (~/.borgchat_ng) u ~/.lanwave.
-void migrateLegacyData();
 
 class Settings {
 public:

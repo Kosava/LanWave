@@ -1,5 +1,4 @@
 // Trajno čuvanje istorije chata (kanali + privatni razgovori) u JSON fajl.
-// Format identičan Python verziji.
 #pragma once
 #include <QJsonArray>
 #include <QJsonObject>

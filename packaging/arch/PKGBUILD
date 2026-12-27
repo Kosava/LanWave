@@ -4,16 +4,14 @@
 #   cd packaging/arch
 #   makepkg -si          # izgradi i instaliraj
 #   makepkg              # samo izgradi lanwave-<ver>-<arch>.pkg.tar.zst
-#
-# NAPOMENA: licenca nije određena u projektu - podesi `license` pre distribucije.
 
 pkgname=lanwave
-pkgver=1.2.0
+pkgver=1.2.1
 pkgrel=1
 pkgdesc='LAN/network chat for local networks (Qt6, P2P + dedicated server, plugins)'
 arch=('x86_64' 'aarch64')
-url='https://example.invalid/lanwave'
-license=('custom')
+url='https://github.com/Kosava/LanWave'
+license=('GPL-3.0-or-later')
 depends=('qt6-base' 'qt6-svg' 'qt6-multimedia' 'libx11' 'hicolor-icon-theme')
 makedepends=('cmake' 'ninja')
 optdepends=('qt6-multimedia-ffmpeg: audio backend for sounds and voice messages'

@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "Choose avatar",
   "settings.save_history": "Save chat history between sessions (channels and private chats)",
   "settings.server_host": "Server host:",
-  "settings.server_note": "Note: the server must be running (Host Session or standalone 'python -m core.network_server') for clients to connect.",
+  "settings.server_note": "Note: the server must be running (Host Session or standalone 'lanwave-server') for clients to connect.",
   "settings.server_port": "Server port:",
   "settings.show_unread": "Show unread-message indicator on tabs (🔵/🔴)",
   "settings.sound_enabled": "Enable sound notifications (new message / mention / buzz)",

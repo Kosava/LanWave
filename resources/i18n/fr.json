@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "Choisir un avatar",
   "settings.save_history": "Conserver l'historique des discussions entre les sessions (salons et messages privés)",
   "settings.server_host": "Hôte du serveur :",
-  "settings.server_note": "Remarque : le serveur doit être en cours d'exécution (Session hébergée ou 'python -m core.network_server' en autonome) pour que les clients puissent se connecter.",
+  "settings.server_note": "Remarque : le serveur doit être en cours d'exécution (Session hébergée ou 'lanwave-server' en autonome) pour que les clients puissent se connecter.",
   "settings.server_port": "Port du serveur :",
   "settings.show_unread": "Afficher l'indicateur de messages non lus sur les onglets (🔵/🔴)",
   "settings.sound_enabled": "Activer les notifications sonores (nouveau message / mention / buzz)",

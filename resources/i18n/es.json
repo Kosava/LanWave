@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "Elegir avatar",
   "settings.save_history": "Guardar historial de chat entre sesiones (canales y chats privados)",
   "settings.server_host": "Host del servidor:",
-  "settings.server_note": "Nota: el servidor debe estar en ejecución (Sesión anfitriona o 'python -m core.network_server' independiente) para que los clientes se conecten.",
+  "settings.server_note": "Nota: el servidor debe estar en ejecución (Sesión anfitriona o 'lanwave-server' independiente) para que los clientes se conecten.",
   "settings.server_port": "Puerto del servidor:",
   "settings.show_unread": "Mostrar indicador de mensajes no leídos en las pestañas (🔵/🔴)",
   "settings.sound_enabled": "Activar notificaciones sonoras (mensaje nuevo / mención / buzz)",

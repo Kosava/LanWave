@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "Avatar seç",
   "settings.save_history": "Oturumlar arasında sohbet geçmişini kaydet (kanallar ve özel sohbetler)",
   "settings.server_host": "Sunucu adresi:",
-  "settings.server_note": "Not: istemcilerin bağlanabilmesi için sunucunun çalışıyor olması gerekir (Oturum Başlat veya bağımsız 'python -m core.network_server').",
+  "settings.server_note": "Not: istemcilerin bağlanabilmesi için sunucunun çalışıyor olması gerekir (Oturum Başlat veya bağımsız 'lanwave-server').",
   "settings.server_port": "Sunucu portu:",
   "settings.show_unread": "Sekmelerde okunmamış mesaj göstergesini göster (🔵/🔴)",
   "settings.sound_enabled": "Ses bildirimlerini etkinleştir (yeni mesaj / anma / buzz)",

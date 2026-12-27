@@ -6,6 +6,8 @@
 #include <QObject>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QElapsedTimer>
+#include <QTimer>
 
 namespace bc {
 
@@ -43,6 +45,7 @@ public:
     int port() const { return m_port; }
     int fileRelayPort() const { return m_fileRelayPort; }
     int clientCount() const;
+    void setTimeouts(int silentMs, int loginMs, int checkEveryMs);
 
 signals:
     void clientConnected(const QString &clientId);
@@ -53,12 +56,18 @@ private:
     struct Handle {
         QTcpSocket *sock = nullptr;
         QByteArray buffer;
-        QString clientId;
+        QString clientId;           // prazno dok se klijent ne prijavi (HELLO)
+        QString session;
         QJsonObject info;
+        QElapsedTimer lastReceived;
+        bool closing = false;
     };
     void onNewConnection();
     void onReadyRead(Handle *h);
-    void handleMessage(Handle *h, const QJsonObject &msg);
+    void handleMessage(Handle *h, QJsonObject msg);
+    void handleHello(Handle *h, const QJsonObject &msg);
+    void reject(Handle *h, const QString &reason);
+    void dropSilentClients();
     void relay(const QJsonObject &msg, Handle *exclude);
     void sendTo(Handle *h, const QJsonObject &msg);
     void onDisconnected(Handle *h);
@@ -68,6 +77,8 @@ private:
     QTcpServer *m_server;
     FileRelay *m_relay;
     QList<Handle *> m_clients;
+    QTimer m_watchdog;
+    int m_silentMs, m_loginMs;
     QJsonArray m_boardPosts;
 };
 

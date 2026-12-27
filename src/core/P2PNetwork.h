@@ -57,6 +57,7 @@ private:
     struct Conn {
         QTcpSocket *sock = nullptr;
         QByteArray buffer;
+        QString peerId;       // prvi ID viđen na vezi; kasnije ne sme da se promeni
         QByteArray pending;   // izlazni bajtovi dok se veza još uspostavlja
     };
 

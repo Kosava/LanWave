@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "Avatar kiválasztása",
   "settings.save_history": "Chat előzmények mentése munkamenetek között (csatornák és privát beszélgetések)",
   "settings.server_host": "Szerver host:",
-  "settings.server_note": "Megjegyzés: a szervernek futnia kell (Host munkamenet vagy önálló 'python -m core.network_server'), hogy a kliensek csatlakozhassanak.",
+  "settings.server_note": "Megjegyzés: a szervernek futnia kell (Host munkamenet vagy önálló 'lanwave-server'), hogy a kliensek csatlakozhassanak.",
   "settings.server_port": "Szerver port:",
   "settings.show_unread": "Olvasatlan üzenet jelző megjelenítése a füleken (🔵/🔴)",
   "settings.sound_enabled": "Hangértesítések bekapcsolása (új üzenet / említés / buzz)",

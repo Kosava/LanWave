@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "Avatar auswählen",
   "settings.save_history": "Chatverlauf zwischen Sitzungen speichern (Kanäle und private Chats)",
   "settings.server_host": "Server-Host:",
-  "settings.server_note": "Hinweis: Der Server muss laufen (Host-Sitzung oder eigenständig 'python -m core.network_server'), damit sich Clients verbinden können.",
+  "settings.server_note": "Hinweis: Der Server muss laufen (Host-Sitzung oder eigenständig 'lanwave-server'), damit sich Clients verbinden können.",
   "settings.server_port": "Server-Port:",
   "settings.show_unread": "Anzeige für ungelesene Nachrichten auf Tabs zeigen (🔵/🔴)",
   "settings.sound_enabled": "Ton-Benachrichtigungen aktivieren (neue Nachricht / Erwähnung / Buzz)",

@@ -27,6 +27,7 @@ public:
     virtual void stop() = 0;
     virtual bool isServerMode() const { return false; }
     virtual int fileRelayPort() const { return 0; }
+    virtual QString fileRelayHost() const { return QString(); }
     virtual int listenPort() const { return 0; }
 
     // --- slanje ---

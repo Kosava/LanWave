@@ -3,7 +3,6 @@
 #include <QFile>
 #include <QTemporaryFile>
 #include <QHash>
-#include <QSet>
 #include <QObject>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -12,6 +11,9 @@ namespace bc {
 
 constexpr int HEADER_LEN_BYTES = 4;
 constexpr quint32 MAX_HEADER_BYTES = 64 * 1024;
+
+// Nastavak podržane slike prema stvarnom sadržaju ("png", "jpg"...) ili prazno.
+QString imageExtension(const QString &path);
 
 class FileSendTask : public QObject {
     Q_OBJECT
@@ -57,7 +59,11 @@ public:
     QString downloadDir() const { return m_dir; }
     // Bezbednost: primaju se samo transferi koje je korisnik prihvatio (ili auto-prihvatio).
     // Svaki expect() važi za jedan transfer; nepoznat transfer_id se odbija.
-    void expect(const QString &transferId) { m_expected.insert(transferId); }
+    // Veličina mora da bude ista kao u ponudi, a slika i glas moraju to zaista i da budu.
+    enum class Kind { File, Image, Voice };
+    void expect(const QString &transferId, qint64 size = -1, Kind kind = Kind::File) {
+        m_expected.insert(transferId, {size, kind});
+    }
     void setRequireExpected(bool on) { m_requireExpected = on; }
 
 signals:
@@ -76,9 +82,11 @@ private:
         qint64 size = 0;
         qint64 received = 0;
         QString fileName;
+        Kind kind = Kind::File;
         QTemporaryFile file;
     };
-    QSet<QString> m_expected;
+    struct Expected { qint64 size = -1; Kind kind = Kind::File; };
+    QHash<QString, Expected> m_expected;
     bool m_requireExpected = true;
     void onNewConnection();
     void registerSession(QTcpSocket *s);

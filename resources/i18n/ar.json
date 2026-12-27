@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "اختر صورة رمزية",
   "settings.save_history": "حفظ سجل الدردشة بين الجلسات (القنوات والمحادثات الخاصة)",
   "settings.server_host": "مضيف الخادم:",
-  "settings.server_note": "ملاحظة: يجب أن يكون الخادم قيد التشغيل (استضافة جلسة أو تشغيل مستقل عبر 'python -m core.network_server') حتى تتمكن الأجهزة من الاتصال.",
+  "settings.server_note": "ملاحظة: يجب أن يكون الخادم قيد التشغيل (استضافة جلسة أو تشغيل مستقل عبر 'lanwave-server') حتى تتمكن الأجهزة من الاتصال.",
   "settings.server_port": "منفذ الخادم:",
   "settings.show_unread": "إظهار مؤشر الرسائل غير المقروءة على علامات التبويب (🔵/🔴)",
   "settings.sound_enabled": "تفعيل الإشعارات الصوتية (رسالة جديدة / إشارة / Buzz)",

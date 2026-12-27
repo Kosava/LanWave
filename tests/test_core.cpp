@@ -170,7 +170,30 @@ private slots:
         QCOMPARE(h2.channelMessages("Main Channel").size(), 0);
     }
 
-    void chat_history_reads_python_file() {
+    void damaged_history_is_kept_aside() {
+        QTemporaryDir d;
+        const QString path = d.filePath("h.json");
+        {
+            ChatHistoryManager h(path);
+            h.appendChannelMessage("k", {{"text", "stara"}});
+        }
+        QCOMPARE(QFile::permissions(path) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        QVERIFY(f.resize(f.size() / 2));
+        const QByteArray damaged = f.readAll();
+        f.close();
+        ChatHistoryManager h(path);
+        h.appendChannelMessage("k", {{"text", "nova"}});
+        const QStringList backups = QDir(d.path()).entryList({"h.json.ostecen-*"});
+        QCOMPARE(backups.size(), 1);
+        QFile b(d.filePath(backups.first()));
+        QVERIFY(b.open(QIODevice::ReadOnly));
+        QCOMPARE(b.readAll(), damaged);
+        QCOMPARE(ChatHistoryManager(path).channelMessages("k").size(), 1);
+    }
+
+    void chat_history_reads_file() {
         QTemporaryDir d;
         QFile f(d.filePath("py.json"));
         QVERIFY(f.open(QIODevice::WriteOnly));
@@ -240,7 +263,7 @@ private slots:
         for (const auto &i : listNetworkInterfaces()) QVERIFY(!i.ip.startsWith("127."));
     }
 
-    void constants_match_python() {
+    void protocol_constants() {
         QCOMPARE(UDP_DISCOVERY_PORT, 53000);
         QCOMPARE(TCP_MESSAGE_PORT, 53001);
         QCOMPARE(TCP_FILE_PORT, 53002);

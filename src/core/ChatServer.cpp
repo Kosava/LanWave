@@ -3,6 +3,7 @@
 #include "../config/Constants.h"
 
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 
 namespace bc {
@@ -134,6 +135,8 @@ ChatServer::ChatServer(int port, QObject *parent) : QObject(parent), m_port(port
     m_server = new QTcpServer(this);
     connect(m_server, &QTcpServer::newConnection, this, &ChatServer::onNewConnection);
     m_relay = new FileRelay(this);
+    setTimeouts(HEARTBEAT_TIMEOUT_MS, LOGIN_TIMEOUT_MS, 5000);
+    connect(&m_watchdog, &QTimer::timeout, this, &ChatServer::dropSilentClients);
 }
 
 int ChatServer::clientCount() const { return int(m_clients.size()); }
@@ -141,6 +144,7 @@ int ChatServer::clientCount() const { return int(m_clients.size()); }
 bool ChatServer::start() {
     const bool ok = m_server->listen(QHostAddress::Any, quint16(m_port));
     if (ok) {
+        m_watchdog.start();
         m_fileRelayPort = m_relay->start(TCP_FILE_RELAY_PORT);
         emit logMessage(QStringLiteral("Server sluša na portu %1 (relej za fajlove/slike/glas: %2)")
                             .arg(m_port).arg(m_fileRelayPort));
@@ -151,7 +155,9 @@ bool ChatServer::start() {
 }
 
 void ChatServer::stop() {
-    for (Handle *h : std::as_const(m_clients)) h->sock->disconnectFromHost();
+    m_watchdog.stop();
+    const auto clients = m_clients;   // diskonekcija menja m_clients
+    for (Handle *h : clients) h->sock->disconnectFromHost();
     m_server->close();
     m_relay->stop();
 }
@@ -162,6 +168,7 @@ void ChatServer::onNewConnection() {
         s->setParent(this);
         auto *h = new Handle;
         h->sock = s;
+        h->lastReceived.start();
         m_clients.append(h);
         s->setReadBufferSize(MAX_MESSAGE_LINE_BYTES + 1);
         connect(s, &QTcpSocket::readyRead, this, [this, h] { onReadyRead(h); });
@@ -170,12 +177,15 @@ void ChatServer::onNewConnection() {
 }
 
 void ChatServer::onReadyRead(Handle *h) {
-    h->buffer += h->sock->readAll();
+    const QByteArray data = h->sock->readAll();
+    if (h->closing) return;
+    if (!h->clientId.isEmpty()) h->lastReceived.start();   // pre prijave važi ukupan rok
+    h->buffer += data;
     QJsonObject msg;
     MessageRead result;
     while ((result = takeMessage(h->buffer, &msg)) == MessageRead::Ready) {
         handleMessage(h, msg);
-        if (!m_clients.contains(h)) return;
+        if (!m_clients.contains(h) || h->closing) return;
     }
     if (result == MessageRead::Oversized) {
         emit logMessage(QStringLiteral("Klijent %1 je poslao preveliku poruku - diskonektovan.")
@@ -184,38 +194,93 @@ void ChatServer::onReadyRead(Handle *h) {
     }
 }
 
-void ChatServer::handleMessage(Handle *h, const QJsonObject &msg) {
-    const QString type = msg.value("type").toString();
+void ChatServer::setTimeouts(int silentMs, int loginMs, int checkEveryMs) {
+    m_silentMs = silentMs;
+    m_loginMs = loginMs;
+    m_watchdog.setInterval(checkEveryMs);
+}
 
-    if (type == MSG_HELLO) {
-        h->clientId = msg.value("id").toString();
-        h->info = QJsonObject{
-            {"id", msg.value("id")},
-            {"nickname", msg.value("nickname").toString("?")},
-            {"hostname", msg.value("hostname").toString()},
-            {"status", msg.value("status").toString("online")},
-            {"os", msg.value("os").toString()},
-            {"avatar", msg.value("avatar").toString()},
-            {"focus_active", msg.value("focus_active").toBool(true)},
-            {"logon_name", msg.value("logon_name").toString()},
-            {"cpu", msg.value("cpu").toString()},
-            {"ram_mb", msg.value("ram_mb")},
-        };
-        emit clientConnected(h->clientId);
-        emit logMessage(QStringLiteral("Konekcija: %1 (%2)").arg(h->info.value("nickname").toString(), h->clientId));
+void ChatServer::dropSilentClients() {
+    const auto clients = m_clients;   // abort() menja m_clients
+    for (Handle *h : clients)
+        if (h->lastReceived.elapsed() > (h->clientId.isEmpty() ? m_loginMs : m_silentMs)) h->sock->abort();
+}
+
+void ChatServer::reject(Handle *h, const QString &reason) {
+    emit logMessage(QStringLiteral("Veza odbijena: %1").arg(reason));
+    h->closing = true;
+    sendTo(h, {{"type", MSG_ERROR}, {"text", reason}});
+    h->sock->disconnectFromHost();
+}
+
+void ChatServer::handleHello(Handle *h, const QJsonObject &msg) {
+    const QString id = msg.value("id").toString();
+    if (!h->clientId.isEmpty() && id != h->clientId) {
+        reject(h, QStringLiteral("Promena identiteta nije dozvoljena."));
+        return;
+    }
+    if (h->clientId.isEmpty()) {
+        if (id.isEmpty() || id.size() > 64 || id == QLatin1String("server")) {
+            reject(h, QStringLiteral("Neispravan ID korisnika."));
+            return;
+        }
+        const QString session = msg.value("session").toString();
+        const auto clients = m_clients;
+        for (Handle *c : clients) {
+            if (c == h || c->clientId != id) continue;
+            // Isti klijent se vratio pre nego što je stara veza istekla.
+            if (!session.isEmpty() && c->session == session) c->sock->abort();
+            else { reject(h, QStringLiteral("Korisnik sa istim ID-jem je već povezan.")); return; }
+        }
+        h->session = session;
+    }
+    const bool first = h->clientId.isEmpty();
+    h->clientId = id;
+    h->info = QJsonObject{
+        {"id", id},
+        {"nickname", msg.value("nickname").toString("?").left(64)},
+        {"hostname", msg.value("hostname").toString()},
+        {"status", msg.value("status").toString("online")},
+        {"os", msg.value("os").toString()},
+        {"avatar", msg.value("avatar").toString()},
+        {"focus_active", msg.value("focus_active").toBool(true)},
+        {"logon_name", msg.value("logon_name").toString()},
+        {"cpu", msg.value("cpu").toString()},
+        {"ram_mb", msg.value("ram_mb")},
+    };
+    if (first) {
+        emit clientConnected(id);
+        emit logMessage(QStringLiteral("Konekcija: %1 (%2)").arg(h->info.value("nickname").toString(), id));
         QJsonArray peers;
         for (Handle *c : std::as_const(m_clients))
             if (!c->clientId.isEmpty()) peers.append(c->info);
         sendTo(h, {{"type", MSG_ROSTER}, {"peers", peers}, {"file_relay_port", m_fileRelayPort}});
         if (!m_boardPosts.isEmpty())
             sendTo(h, {{"type", MSG_BOARD_SYNC}, {"id", "server"}, {"posts", m_boardPosts}});
-        relay(msg, h);
-        return;
     }
+    QJsonObject hello = h->info;
+    hello.insert("type", MSG_HELLO);
+    relay(hello, h);
+}
+
+void ChatServer::handleMessage(Handle *h, QJsonObject msg) {
+    const QString type = msg.value("type").toString();
+    if (type == MSG_HELLO) { handleHello(h, msg); return; }
+    if (h->clientId.isEmpty()) return;   // bez prijave nema ni slanja
+
+    if (type == MSG_HEARTBEAT) { sendTo(h, {{"type", MSG_HEARTBEAT}}); return; }
+    if (type == MSG_BYE) { h->closing = true; h->sock->disconnectFromHost(); return; }
+
+    // Samo ove poruke klijenti smeju da šalju jedni drugima.
+    static const QSet<QString> relayed{
+        MSG_CHAT, MSG_PRIVATE, MSG_PING, MSG_PONG, MSG_BUZZ, MSG_FILE_OFFER, MSG_FILE_ACCEPT, MSG_FILE_REJECT,
+        MSG_BOARD_POST, MSG_STATUS_UPDATE, MSG_REACTION, MSG_PIN, MSG_EDIT, MSG_DELETE, MSG_RECEIPT, MSG_TYPING};
+    if (!relayed.contains(type)) return;
+    msg.insert("id", h->clientId);   // pošiljaoca određuje server, ne poruka
 
     if (type == MSG_BOARD_POST) m_boardPosts.append(msg.value("post").toObject());
 
-    if (type == MSG_STATUS_UPDATE && !h->clientId.isEmpty())
+    if (type == MSG_STATUS_UPDATE)
         h->info.insert("status", msg.value("status").toString(h->info.value("status").toString()));
 
     const QString target = msg.value("target_id").toString();
@@ -225,12 +290,13 @@ void ChatServer::handleMessage(Handle *h, const QJsonObject &msg) {
         }
         return;
     }
+    if (type == MSG_PRIVATE) return;   // privatna poruka bez primaoca ne sme svima
     relay(msg, h);
 }
 
 void ChatServer::relay(const QJsonObject &msg, Handle *exclude) {
     for (Handle *c : std::as_const(m_clients))
-        if (c != exclude) sendTo(c, msg);
+        if (c != exclude && !c->clientId.isEmpty()) sendTo(c, msg);
 }
 
 void ChatServer::sendTo(Handle *h, const QJsonObject &msg) { h->sock->write(toLine(msg)); }
@@ -239,6 +305,7 @@ void ChatServer::onDisconnected(Handle *h) {
     if (!m_clients.contains(h)) return;
     m_clients.removeAll(h);
     if (!h->clientId.isEmpty()) {
+        relay({{"type", MSG_BYE}, {"id", h->clientId}}, h);
         emit clientDisconnected(h->clientId);
         emit logMessage(QStringLiteral("Diskonekcija: %1").arg(h->info.value("nickname").toString(h->clientId)));
     }

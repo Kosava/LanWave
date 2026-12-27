@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "اوتار منتخب کریں",
   "settings.save_history": "سیشنز کے درمیان چیٹ ہسٹری محفوظ کریں (چینلز اور نجی چیٹس)",
   "settings.server_host": "سرور ہوسٹ:",
-  "settings.server_note": "نوٹ: کلائنٹس کے جڑنے کے لیے سرور چل رہا ہونا ضروری ہے (ہوسٹ سیشن یا سٹینڈ الون 'python -m core.network_server')۔",
+  "settings.server_note": "نوٹ: کلائنٹس کے جڑنے کے لیے سرور چل رہا ہونا ضروری ہے (ہوسٹ سیشن یا سٹینڈ الون 'lanwave-server')۔",
   "settings.server_port": "سرور پورٹ:",
   "settings.show_unread": "ٹیبز پر نہ پڑھے گئے پیغام کا اشارہ دکھائیں (🔵/🔴)",
   "settings.sound_enabled": "صوتی اطلاعات فعال کریں (نیا پیغام / مینشن / بز)",

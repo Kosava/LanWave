@@ -606,8 +606,78 @@ private slots:
         settings().setToggleHotkey("");
     }
 
+    // ------------------------------------------------------------ nepoverljiv sadržaj
+    void remote_content_is_not_trusted() {
+        ChatRoomWidget r("bezbednost");
+        r.appendMessage("Ana", "original", false, false, {}, "m1", "ana");
+        r.toggleReaction("m1", "<a href=x>X</a>", "x");
+        QVERIFY(!r.buildMessageHtml("m1").contains("<a href"));
+        r.toggleReaction("m1", QString(40, 'a'), "y");
+        QCOMPARE(r.registry().value("m1").reactions.size(), 1);
+        QVERIFY(r.appendMessage("Eva", "krađa", false, false, {}, "m1", "eva").isEmpty());
+        QVERIFY(r.editMessage("m1", "izmena", "ana"));
+        const QString bad = "\"><a href=\"file:///x";
+        const QString id = r.appendImageMessage("Eva", "", "", false, {}, bad, "eva");
+        QVERIFY(!id.isEmpty() && id != bad);
+
+        const auto before = w->chatHistory()->channelMessages(MAIN_CHANNEL).size();
+        emit w->network()->chatMessageReceived(MAIN_CHANNEL, "peer-1", "jednom", "dup-1");
+        emit w->network()->chatMessageReceived(MAIN_CHANNEL, "peer-2", "opet", "dup-1");
+        QCOMPARE(w->chatHistory()->channelMessages(MAIN_CHANNEL).size(), before + 1);
+
+        MessageBoardWidget board(m_home.filePath("xss.json"), "x");
+        board.addPost({{"author", "<script>1</script>"}, {"text", "<img src=x>"}, {"timestamp", "t"}});
+        QVERIFY(board.exportHistory(m_home.filePath("xss.html"), "html"));
+        QFile f(m_home.filePath("xss.html"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray html = f.readAll();
+        QVERIFY(!html.contains("<script>") && !html.contains("<img"));
+    }
+    void links_survive_markdown() {
+        const QString star = processLine("https://a.rs/*x*/b **jako**");
+        QVERIFY(star.contains("href=\"https://a.rs/*x*/b\""));
+        QVERIFY(star.contains("<b>jako</b>"));
+        const QString bold = processLine("**https://a.rs**");
+        QVERIFY(bold.startsWith("<b><a href=\"https://a.rs\""));
+        QVERIFY(bold.endsWith("</a></b>"));
+    }
+    void voice_link_selects_message() {
+        ChatRoomWidget r("glas");
+        QFile wav(m_home.filePath("v.wav"));
+        QVERIFY(wav.open(QIODevice::WriteOnly));
+        wav.write("RIFF");
+        wav.close();
+        const QString id = r.appendVoiceMessage("Ana", wav.fileName(), 1000, false, {}, "0123456789abcdef", "ana");
+        QSignalSpy clicked(r.historyView(), &QTextBrowser::anchorClicked);
+        QVERIFY(r.buildMessageHtml(id).contains("lwvoice:" + id));
+        r.activateLinkForTest(QUrl("lwvoice:" + id));
+        QVERIFY(r.buildMessageHtml(id).contains("/0:01") || r.currentVoiceId() == id);
+    }
+    void search_result_restores_closed_private_chat() {
+        w->chatHistory()->appendPrivateMessage("stari", "Stari", {{"author", "Stari"}, {"text", "davna poruka"}});
+        QVERIFY(!w->chatTabs()->getPrivateChat("stari"));
+        QVERIFY(QMetaObject::invokeMethod(w, [this] { w->openSearchResult("private", "stari", "davna"); }));
+        auto *room = w->chatTabs()->getPrivateChat("stari");
+        QVERIFY(room);
+        QCOMPARE(room->findMatchCount(), 1);
+        QVERIFY(w->chatTabs()->tabText(w->chatTabs()->indexOf(room)).contains("Stari"));
+    }
+    void unread_badge_clears_on_return() {
+        auto *tabs = w->chatTabs();
+        tabs->setCurrentWidget(tabs->mainRoom());
+        tabs->markUnread(tabs->mainRoom(), true);
+        QVERIFY(tabs->tabText(0).startsWith("🔴"));
+        QWidget other;
+        other.show();
+        other.activateWindow();
+        QTRY_VERIFY(!w->isActiveWindow());
+        w->activateWindow();
+        QTRY_VERIFY(w->isActiveWindow());
+        QTRY_VERIFY(!tabs->tabText(0).startsWith("🔴"));
+    }
+
     // ------------------------------------------------------------ zip
-    void zip_folder_readable_by_python() {
+    void zip_folder_is_readable() {
         QTemporaryDir d;
         QDir().mkpath(d.path() + "/src/sub");
         QFile a(d.path() + "/src/a.txt"); QVERIFY(a.open(QIODevice::WriteOnly)); a.write("hello"); a.close();

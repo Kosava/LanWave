@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "Izaberi avatar",
   "settings.save_history": "Sačuvaj istoriju chata između sesija (kanali i privatni razgovori)",
   "settings.server_host": "Server host:",
-  "settings.server_note": "Napomena: server mora biti pokrenut (Host Session ili standalone 'python -m core.network_server') da bi se klijenti povezali.",
+  "settings.server_note": "Napomena: server mora biti pokrenut (Host Session ili standalone 'lanwave-server') da bi se klijenti povezali.",
   "settings.server_port": "Server port:",
   "settings.show_unread": "Prikaži indikator nepročitanih poruka na tabovima (🔵/🔴)",
   "settings.sound_enabled": "Uključi zvučna obaveštenja (nova poruka / pomen / buzz)",

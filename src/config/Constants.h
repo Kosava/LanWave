@@ -1,5 +1,4 @@
 // Globalne konstante aplikacije: verzija, mrežni portovi, tajmauti, tipovi poruka.
-// Vrednosti MORAJU ostati identične Python verziji (wire-protokol kompatibilnost).
 #pragma once
 #include <QString>
 #include <QMap>
@@ -23,6 +22,9 @@ constexpr int TCP_FILE_RELAY_PORT = 53011;
 constexpr int DISCOVERY_BROADCAST_INTERVAL_MS = 5000;
 constexpr int DISCOVERY_TIMEOUT_S = 20;
 constexpr int PING_TIMEOUT_MS = 4000;
+constexpr int HEARTBEAT_INTERVAL_MS = 10000;   // server mod: klijent javlja da je živ
+constexpr int HEARTBEAT_TIMEOUT_MS = 30000;    // bez ijedne poruke -> veza je mrtva
+constexpr int LOGIN_TIMEOUT_MS = 10000;        // veza koja se ne prijavi (HELLO)
 constexpr int FILE_CHUNK_SIZE = 65536;
 
 constexpr qint64 MAX_AUTO_ACCEPT_IMAGE_BYTES = 20LL * 1024 * 1024;
@@ -73,6 +75,8 @@ inline const QString MSG_DELETE = QStringLiteral("delete");
 inline const QString MSG_RECEIPT = QStringLiteral("receipt");
 inline const QString MSG_TYPING = QStringLiteral("typing");
 inline const QString MSG_ROSTER = QStringLiteral("roster");
+inline const QString MSG_HEARTBEAT = QStringLiteral("heartbeat");
+inline const QString MSG_ERROR = QStringLiteral("error");
 
 inline const QString MAIN_CHANNEL = QStringLiteral("Main Channel");
 

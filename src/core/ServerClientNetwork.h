@@ -5,6 +5,7 @@
 
 #include <QTcpSocket>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QSet>
 
 namespace bc {
@@ -19,7 +20,8 @@ public:
     void stop() override;
     bool isServerMode() const override { return true; }
     int fileRelayPort() const override { return m_fileRelayPort; }
-    QString serverHost() const { return m_host; }
+    QString fileRelayHost() const override { return m_host; }
+    void setHeartbeat(int intervalMs, int timeoutMs) { m_heartbeat->setInterval(intervalMs); m_heartbeatTimeoutMs = timeoutMs; }
     bool isConnected() const { return m_sock->state() == QAbstractSocket::ConnectedState; }
 
     QString sendChatMessage(const QString &channel, const QString &text, const QString &messageId = QString()) override;
@@ -63,6 +65,10 @@ private:
     QByteArray m_buffer;
     QTcpSocket *m_sock;
     QTimer *m_reconnect;
+    QTimer *m_heartbeat;
+    int m_heartbeatTimeoutMs;
+    QElapsedTimer m_lastReceived;
+    QString m_session;            // dokazuje serveru da se vraća isti klijent
     QSet<QString> m_online;
     bool m_running = false;
     int m_retryMs = 1000;

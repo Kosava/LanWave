@@ -1,9 +1,9 @@
 #include "MessageBoardWidget.h"
+#include "TextFormat.h"
+#include "../core/JsonStore.h"
 
 #include <QDateTime>
-#include <QDir>
 #include <QFile>
-#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QLabel>
@@ -33,19 +33,12 @@ MessageBoardWidget::MessageBoardWidget(const QString &storagePath, const QString
 }
 
 void MessageBoardWidget::loadLocal() {
-    QFile f(m_path);
-    if (f.exists() && f.open(QIODevice::ReadOnly)) {
-        const auto doc = QJsonDocument::fromJson(f.readAll());
-        if (doc.isArray()) m_posts = doc.array();
-    }
+    m_posts = loadJson(m_path, JsonRoot::Array).array();
     refreshList();
 }
 
 void MessageBoardWidget::saveLocal() const {
-    QDir().mkpath(QFileInfo(m_path).absolutePath());
-    QFile f(m_path);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        f.write(QJsonDocument(m_posts).toJson(QJsonDocument::Indented));
+    saveJson(m_path, QJsonDocument(m_posts));
 }
 
 void MessageBoardWidget::refreshList() {
@@ -103,11 +96,12 @@ void MessageBoardWidget::syncPosts(const QJsonArray &posts) {
 bool MessageBoardWidget::exportHistory(const QString &filepath, const QString &fmt) const {
     QString content;
     if (fmt == "html") {
-        QStringList lines{"<html><body><h2>Oglasna tabla — LanWave</h2>"};
+        QStringList lines{"<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><h2>Oglasna tabla — LanWave</h2>"};
         for (const auto &v : m_posts) {
             const QJsonObject p = v.toObject();
             lines << QStringLiteral("<p><b>%1</b> <i>(%2)</i><br>%3</p>")
-                         .arg(p["author"].toString(), p["timestamp"].toString(), p["text"].toString());
+                         .arg(textfmt::htmlEscape(p["author"].toString()), textfmt::htmlEscape(p["timestamp"].toString()),
+                              textfmt::htmlEscape(p["text"].toString()).replace('\n', "<br>"));
         }
         lines << "</body></html>";
         content = lines.join('\n');

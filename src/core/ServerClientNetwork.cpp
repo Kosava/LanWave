@@ -30,6 +30,19 @@ ServerClientNetwork::ServerClientNetwork(UserManager *um, const QString &cid, co
         m_retryMs = qMin(30000, m_retryMs * 2);
     });
     connect(m_reconnect, &QTimer::timeout, this, &ServerClientNetwork::tryConnect);
+    m_session = newUuid();
+    m_um->setTimeoutsEnabled(false);
+    m_heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS;
+    m_heartbeat = new QTimer(this);
+    m_heartbeat->setInterval(HEARTBEAT_INTERVAL_MS);
+    connect(m_heartbeat, &QTimer::timeout, this, [this] {
+        if (m_lastReceived.elapsed() > m_heartbeatTimeoutMs) {
+            emit networkError(QStringLiteral("Server ne odgovara. Povezujem se ponovo…"));
+            m_sock->abort();
+            return;
+        }
+        send({{"type", MSG_HEARTBEAT}});
+    });
 }
 
 void ServerClientNetwork::start() {
@@ -57,7 +70,7 @@ void ServerClientNetwork::tryConnect() {
 
 QJsonObject ServerClientNetwork::helloPayload() const {
     QJsonObject o{
-        {"type", MSG_HELLO}, {"id", clientId}, {"nickname", nickname},
+        {"type", MSG_HELLO}, {"id", clientId}, {"session", m_session}, {"nickname", nickname},
         {"hostname", sysinfo::hostName()}, {"status", status}, {"os", sysinfo::osInfo()},
         {"avatar", avatarB64}, {"focus_active", windowActive},
         {"logon_name", sysinfo::logonName()}, {"cpu", sysinfo::cpuInfo()},
@@ -70,12 +83,15 @@ QJsonObject ServerClientNetwork::helloPayload() const {
 void ServerClientNetwork::onConnected() {
     m_retryMs = 1000;
     m_reconnect->stop();
+    m_lastReceived.start();
+    m_heartbeat->start();
     send(helloPayload());
     retryPending();
     emit connectionStateChanged(true);
 }
 
 void ServerClientNetwork::onDisconnected() {
+    m_heartbeat->stop();
     m_buffer.clear();
     m_online.clear();
     m_fileRelayPort = 0;
@@ -90,6 +106,7 @@ bool ServerClientNetwork::send(const QJsonObject &o) {
 }
 
 void ServerClientNetwork::onReadyRead() {
+    m_lastReceived.start();
     m_buffer += m_sock->readAll();
     QJsonObject msg;
     MessageRead result;
@@ -133,6 +150,11 @@ void ServerClientNetwork::handle(const QJsonObject &msg) {
             }
         }
         retryPending();
+        return;
+    }
+
+    if (type == MSG_ERROR) {
+        emit networkError(QStringLiteral("Server: %1").arg(msg.value("text").toString()));
         return;
     }
 

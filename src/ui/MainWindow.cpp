@@ -23,7 +23,6 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QInputDialog>
-#include <QImageReader>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
@@ -448,6 +447,7 @@ void MainWindow::onChatMessageReceived(const QString &channel, const QString &se
     if (m_ignored.contains(senderId) || m_blocked.contains(senderId)) return;
     const QString author = displayNameFor(senderId);
     ChatRoomWidget *room = getOrCreateChannel(channel);
+    if (room->hasMessage(messageId)) return;
     if (text.startsWith("/me ")) {
         room->appendAction(author, text.mid(4), QDateTime(), messageId, senderId);
         persistChannelEntry(channel, author, text.mid(4), false, "action");
@@ -530,6 +530,7 @@ void MainWindow::onPrivateMessageReceived(const QString &senderId, const QString
     if (m_ignored.contains(senderId) || m_blocked.contains(senderId)) return;
     const QString display = displayNameFor(senderId);
     ChatRoomWidget *room = getOrCreatePrivateRoom(senderId, display, false);
+    if (room->hasMessage(messageId)) return;
     if (text.startsWith("/me ")) {
         room->appendAction(display, text.mid(4), QDateTime(), messageId, senderId);
         persistPrivateEntry(senderId, display, display, text.mid(4), false, "action");
@@ -743,7 +744,8 @@ void MainWindow::openGlobalSearch() {
 void MainWindow::onGlobalSearchResult(const QString &scope, const QString &roomKey, const QString &text) {
     ChatRoomWidget *room = nullptr;
     if (scope == "channel") room = m_tabs->getChannel(roomKey) ? m_tabs->getChannel(roomKey) : getOrCreateChannel(roomKey);
-    else room = m_tabs->getOrCreatePrivateChat(roomKey, displayNameFor(roomKey), true);
+    else room = getOrCreatePrivateRoom(roomKey, m_um->getPeer(roomKey) ? displayNameFor(roomKey)
+                                                                       : m_history->privateDisplayName(roomKey));
     if (!room) return;
     m_tabs->setCurrentWidget(room);
     if (!text.isEmpty()) room->openFindBarWith(text);
@@ -905,7 +907,7 @@ void MainWindow::restoreFromAutoAway() {
 bool MainWindow::relayTarget(QString *host, int *port) const {
     const int p = m_network->fileRelayPort();
     if (p <= 0) return false;
-    *host = m_s.serverHost();
+    *host = m_network->fileRelayHost();   // server na koji smo povezani, ne onaj iz podešavanja
     *port = p;
     return true;
 }
@@ -1018,7 +1020,7 @@ void MainWindow::sendAttachments(const QString &target, bool direct, const QStri
             statusBar()->showMessage("Prilog nije dostupan: " + file.fileName(), 5000);
             return;
         }
-        if (file.isFile() && file.size() <= MAX_AUTO_ACCEPT_IMAGE_BYTES && QImageReader(path).canRead())
+        if (file.isFile() && file.size() <= MAX_AUTO_ACCEPT_IMAGE_BYTES && !imageExtension(path).isEmpty())
             pictures << path;
         else files << path;
     }
@@ -1096,12 +1098,12 @@ void MainWindow::offerImage(const QString &target, bool isPrivate, const QString
         statusBar()->showMessage("Slika je veća od 20 MB. Pošalji je kao fajl.", 6000);
         return;
     }
-    if (QPixmap(path).isNull()) {
+    if (imageExtension(path).isEmpty() || QPixmap(path).isNull()) {
         QMessageBox::warning(this, "Greška", "Izabrani fajl nije validna slika.");
         return;
     }
     const QString channelKey = isPrivate ? QString() : target;
-    auto *room = isPrivate ? m_tabs->getOrCreatePrivateChat(target, displayNameFor(target), false)
+    auto *room = isPrivate ? getOrCreatePrivateRoom(target, displayNameFor(target), false)
                            : m_tabs->getChannel(target);
     const QString messageId = newMessageId();
     const QString filename = QFileInfo(path).fileName();
@@ -1130,7 +1132,7 @@ void MainWindow::onVoiceMessageReady(const QString &target, const QString &path,
     ChatRoomWidget *room = nullptr;
     if (isPrivate) {
         recipients << target;
-        room = m_tabs->getOrCreatePrivateChat(target, displayNameFor(target), false);
+        room = getOrCreatePrivateRoom(target, displayNameFor(target), false);
     } else {
         for (const Peer &p : m_um->allPeers())
             if (!m_blocked.contains(p.clientId)) recipients << p.clientId;
@@ -1161,13 +1163,15 @@ void MainWindow::onFileOfferReceived(const QString &senderId, const QJsonObject 
     QString rh; int rp = 0;
     const bool relay = relayTarget(&rh, &rp);
 
+    const qint64 declared = qint64(info.value("size").toDouble(-1));
+    if (tid.isEmpty() || declared < 0 || m_pendingOffers.contains(tid)) return;
+
     if (m_blocked.contains(senderId) || m_ignored.contains(senderId)) {
         m_network->respondFileOffer(senderId, tid, false, m_recvPort);
         return;
     }
 
     if (isImage || isVoice) {
-        const qint64 declared = qint64(info.value("size").toDouble());
         const qint64 limit = isImage ? MAX_AUTO_ACCEPT_IMAGE_BYTES : MAX_AUTO_ACCEPT_VOICE_BYTES;
         if (declared > limit) {
             m_network->respondFileOffer(senderId, tid, false, m_recvPort);
@@ -1186,7 +1190,7 @@ void MainWindow::onFileOfferReceived(const QString &senderId, const QJsonObject 
         o.messageId = info.value("message_id").toString();
         o.channel = info.value("channel").isNull() ? QString() : info.value("channel").toString();
         m_pendingOffers.insert(tid, o);
-        m_recv->expect(tid);
+        m_recv->expect(tid, declared, isImage ? FileReceiveServer::Kind::Image : FileReceiveServer::Kind::Voice);
         if (relay) m_recv->connectViaRelay(rh, rp, tid);
         m_network->respondFileOffer(senderId, tid, true, m_recvPort);
         m_plugins->dispatchFileOffer(senderId, info);
@@ -1194,25 +1198,26 @@ void MainWindow::onFileOfferReceived(const QString &senderId, const QJsonObject 
     }
 
     const double kb = info.value("size").toDouble() / 1024.0;
-    const auto reply = QMessageBox::question(this, "Ponuda fajla",
+    QMessageBox ask(QMessageBox::Question, "Ponuda fajla",
         QStringLiteral("%1 ti nudi fajl: %2 (%3 KB)\nPrihvatiti?")
             .arg(displayNameFor(senderId), info.value("filename").toString(), QString::number(kb, 'f', 1)),
-        QMessageBox::Yes | QMessageBox::No);
-    const bool accepted = reply == QMessageBox::Yes;
+        QMessageBox::Yes | QMessageBox::No, this);
+    ask.setTextFormat(Qt::PlainText);   // nadimak i ime fajla su tuđi tekst
+    const bool accepted = ask.exec() == QMessageBox::Yes;
     PendingOffer o;
     o.senderId = senderId;
     o.filename = info.value("filename").toString();
     if (accepted) {
         m_pendingOffers.insert(tid, o);
-        m_recv->expect(tid);
+        m_recv->expect(tid, declared);
     }
     if (accepted && relay) m_recv->connectViaRelay(rh, rp, tid);
     m_network->respondFileOffer(senderId, tid, accepted, m_recvPort);
     m_plugins->dispatchFileOffer(senderId, info);
 }
 
-void MainWindow::onFileResponseReceived(const QString &, const QString &tid, bool accepted, int filePort) {
-    if (!m_pendingSends.contains(tid)) return;
+void MainWindow::onFileResponseReceived(const QString &senderId, const QString &tid, bool accepted, int filePort) {
+    if (!m_pendingSends.contains(tid) || m_pendingSends.value(tid).targetId != senderId) return;
     const PendingSend ps = m_pendingSends.take(tid);
     if (!accepted) {
         if (!ps.isImage) statusBar()->showMessage("Primalac je odbio fajl.", 4000);
@@ -1295,6 +1300,7 @@ void MainWindow::onFileTransferFinished(const QString &tid, const QString &saved
         if (m_blocked.contains(o.senderId) || m_ignored.contains(o.senderId)) return;
         ChatRoomWidget *room = !o.channel.isEmpty() ? getOrCreateChannel(o.channel)
                                                     : getOrCreatePrivateRoom(o.senderId, display, false);
+        if (room && room->hasMessage(o.messageId)) return;
         if (o.isImage) {
             const QString filename = o.filename.isEmpty() ? QFileInfo(savedPath).fileName() : o.filename;
             if (room) {
@@ -1361,6 +1367,8 @@ void MainWindow::openSettings() {
     if (dlg.exec() != QDialog::Accepted) return;
 
     const bool oldServer = m_s.useCentralServer();
+    const QString oldHost = m_s.serverHost();
+    const int oldPort = m_s.serverPort();
     const QString oldLang = m_s.language(), oldIface = m_s.networkInterfaceIp();
     dlg.applyToSettings();
     loadTheme();
@@ -1371,7 +1379,8 @@ void MainWindow::openSettings() {
     m_network->setAvatar(av);
     if (m_network->nickname != m_s.nickname()) m_network->setNickname(m_s.nickname());
     applyGlobalHotkey();
-    if (oldServer != m_s.useCentralServer() || oldLang != m_s.language() || oldIface != m_s.networkInterfaceIp())
+    const bool addressChanged = m_s.useCentralServer() && (oldHost != m_s.serverHost() || oldPort != m_s.serverPort());
+    if (oldServer != m_s.useCentralServer() || addressChanged || oldLang != m_s.language() || oldIface != m_s.networkInterfaceIp())
         QMessageBox::information(this, bc::tr("common.restart_title"), bc::tr("common.restart_note"));
 }
 
@@ -1506,6 +1515,7 @@ void MainWindow::changeEvent(QEvent *ev) {
     } else if (ev->type() == QEvent::ActivationChange && m_network && m_userList) {
         const bool active = isActiveWindow();
         if (active && m_tabs) {
+            m_tabs->markCurrentRead();
             if (auto *room = qobject_cast<ChatRoomWidget *>(m_tabs->currentWidget()))
                 room->historyView()->viewport()->update();
         }

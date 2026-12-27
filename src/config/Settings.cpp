@@ -10,25 +10,12 @@
 
 namespace bc {
 
-void migrateLegacyData() {
-    // ~/.borgchat_ng -> ~/.lanwave (istorija, oglasna tabla, pluginovi), samo ako novi folder ne postoji.
-    const QString home = QDir::homePath();
-    if (!QDir(home + QStringLiteral("/.lanwave")).exists() && QDir(home + QStringLiteral("/.borgchat_ng")).exists())
-        QDir().rename(home + QStringLiteral("/.borgchat_ng"), home + QStringLiteral("/.lanwave"));
-}
-
 Settings &Settings::instance() {
     static Settings s;
     return s;
 }
 
 Settings::Settings() : m_qs(ORG_NAME, APP_NAME) {
-    // Migracija sa starog imena (BorgChat NG): jednokratno kopiranje podešavanja.
-    if (m_qs.allKeys().isEmpty()) {
-        QSettings legacy(QStringLiteral("BorgChatNG"), QStringLiteral("BorgChat NG"));
-        for (const QString &k : legacy.allKeys()) m_qs.setValue(k, legacy.value(k));
-        m_qs.sync();
-    }
     if (!m_qs.contains(QStringLiteral("client_id")))
         m_qs.setValue(QStringLiteral("client_id"), QUuid::createUuid().toString(QUuid::WithoutBraces));
 }

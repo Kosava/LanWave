@@ -20,6 +20,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QShortcut>
 #include <QSizePolicy>
 #include <QTextBlock>
@@ -36,6 +37,12 @@ using namespace textfmt;
 static double nowSecs() { return QDateTime::currentMSecsSinceEpoch() / 1000.0; }
 
 static QString newMessageIdLocal() { return QUuid::createUuid().toString(QUuid::Id128); }
+
+// ID poruke stiže sa mreže i ulazi u HTML, pa se neobičan zamenjuje lokalnim.
+static QString usableId(const QString &id) {
+    static const QRegularExpression ok(QStringLiteral("\\A[A-Za-z0-9_-]{1,64}\\z"));
+    return ok.match(id).hasMatch() ? id : newMessageIdLocal();
+}
 
 static QString snippetFor(const MessageEntry &e) {
     if (!e.text.isEmpty()) return e.text;
@@ -86,6 +93,7 @@ ChatRoomWidget::ChatRoomWidget(const QString &title_, bool isPrivate_, QWidget *
     connect(m_voiceTimer, &QTimer::timeout, this, &ChatRoomWidget::onVoiceTick);
 
     m_typingLabel = new QLabel;
+    m_typingLabel->setTextFormat(Qt::PlainText);
     m_typingLabel->setStyleSheet("color: #8a95a5; font-style: italic; font-size: 11px; padding: 1px 4px;");
     layout->addWidget(m_typingLabel);
     m_typingHideTimer = new QTimer(this);
@@ -191,6 +199,7 @@ ChatRoomWidget::ChatRoomWidget(const QString &title_, bool isPrivate_, QWidget *
     replyRow->setContentsMargins(4, 2, 4, 2);
     replyRow->setSpacing(4);
     m_replyLabel = new QLabel;
+    m_replyLabel->setTextFormat(Qt::PlainText);
     m_replyLabel->setStyleSheet("font-style:italic;");
     auto *replyCancel = new QToolButton;
     replyCancel->setText("✕");
@@ -446,11 +455,10 @@ void ChatRoomWidget::openGallery(const QString &id) {
 void ChatRoomWidget::onAnchorClicked(const QUrl &url) {
     const QString href = url.toString();
     if (href.startsWith("lwimg:")) {
-        const QString id = href.mid(8);
-        openGallery(id);
+        openGallery(href.mid(int(qstrlen("lwimg:"))));
     } else if (href.startsWith("lwvoice:")) {
-        toggleVoicePlayback(href.mid(10));
-    } else {
+        toggleVoicePlayback(href.mid(int(qstrlen("lwvoice:"))));
+    } else if (url.scheme() == "http" || url.scheme() == "https") {
         QDesktopServices::openUrl(url);
     }
 }
@@ -730,7 +738,8 @@ QString ChatRoomWidget::appendMessage(const QString &author, const QString &text
         m_history->moveCursor(QTextCursor::End);
         return QString();
     }
-    const QString id = messageIdIn.isEmpty() ? newMessageIdLocal() : messageIdIn;
+    const QString id = usableId(messageIdIn);
+    if (m_registry.contains(id)) return QString();   // ponovljen ID ne sme da preuzme tuđu poruku
     MessageEntry e;
     e.kind = "message";
     e.author = author;
@@ -746,7 +755,8 @@ QString ChatRoomWidget::appendMessage(const QString &author, const QString &text
 
 QString ChatRoomWidget::appendAction(const QString &author, const QString &actionText, const QDateTime &timestamp,
                                      const QString &messageIdIn, const QString &senderId) {
-    const QString id = messageIdIn.isEmpty() ? newMessageIdLocal() : messageIdIn;
+    const QString id = usableId(messageIdIn);
+    if (m_registry.contains(id)) return QString();   // ponovljen ID ne sme da preuzme tuđu poruku
     MessageEntry e;
     e.kind = "action";
     e.isSelf = !myClientId.isEmpty() && senderId == myClientId;
@@ -763,7 +773,8 @@ QString ChatRoomWidget::appendAction(const QString &author, const QString &actio
 QString ChatRoomWidget::appendImageMessage(const QString &author, const QString &imagePath, const QString &filenameIn,
                                            bool isSelf, const QDateTime &timestamp, const QString &messageIdIn,
                                            const QString &senderId) {
-    const QString id = messageIdIn.isEmpty() ? newMessageIdLocal() : messageIdIn;
+    const QString id = usableId(messageIdIn);
+    if (m_registry.contains(id)) return QString();   // ponovljen ID ne sme da preuzme tuđu poruku
     QString filename = filenameIn;
     if (!imagePath.isEmpty()) {
         if (filename.isEmpty()) filename = QFileInfo(imagePath).fileName();
@@ -795,7 +806,8 @@ QString ChatRoomWidget::appendImageMessage(const QString &author, const QString 
 QString ChatRoomWidget::appendVoiceMessage(const QString &author, const QString &audioPath, int durationMs,
                                            bool isSelf, const QDateTime &timestamp, const QString &messageIdIn,
                                            const QString &senderId) {
-    const QString id = messageIdIn.isEmpty() ? newMessageIdLocal() : messageIdIn;
+    const QString id = usableId(messageIdIn);
+    if (m_registry.contains(id)) return QString();   // ponovljen ID ne sme da preuzme tuđu poruku
     MessageEntry e;
     e.kind = "voice";
     e.author = author;
@@ -891,7 +903,7 @@ QString ChatRoomWidget::reactionsHtml(const MessageEntry &e) const {
         if (r.second.isEmpty()) continue;
         out += QStringLiteral("<span style=\"background-color: rgba(148,164,184,0.18); border-radius: 8px; "
                               "padding: 1px 7px; margin-right: 4px; font-size: 12px;\">%1 %2</span>")
-                   .arg(r.first).arg(r.second.size());
+                   .arg(htmlEscape(r.first)).arg(r.second.size());
     }
     return out;
 }
@@ -964,7 +976,7 @@ void ChatRoomWidget::renderMessageBlock(const QString &id, bool isNew) {
 // ----------------------------------------------------------------- reactions / edit / delete / pin
 QString ChatRoomWidget::toggleReaction(const QString &id, const QString &emoji, const QString &reactor) {
     auto it = m_registry.find(id);
-    if (it == m_registry.end()) return QString();
+    if (it == m_registry.end() || emoji.isEmpty() || emoji.size() > 16) return QString();
     auto &reactions = it->reactions;
 
     bool alreadyHas = false;

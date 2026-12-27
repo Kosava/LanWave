@@ -1,6 +1,6 @@
 // Minimalni ZIP writer (metoda "stored", bez kompresije, bez ZIP64) - dovoljan
 // za slanje foldera preko LAN-a bez spoljnih zavisnosti. Čita ga svaki
-// standardni unzip (uključujući Python zipfile, Windows Explorer i unzip).
+// standardni alati (Windows Explorer, unzip).
 #pragma once
 #include <QString>
 

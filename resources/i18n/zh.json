@@ -81,7 +81,7 @@
   "settings.pick_avatar_title": "选择头像",
   "settings.save_history": "在会话之间保存聊天记录(频道和私聊)",
   "settings.server_host": "服务器地址:",
-  "settings.server_note": "注意:客户端连接前,服务器必须正在运行(通过“主持会话”或独立运行 'python -m core.network_server')。",
+  "settings.server_note": "注意:客户端连接前,服务器必须正在运行(通过“主持会话”或独立运行 'lanwave-server')。",
   "settings.server_port": "服务器端口:",
   "settings.show_unread": "在标签页上显示未读消息指示器 (🔵/🔴)",
   "settings.sound_enabled": "启用声音通知(新消息 / 提及 / 呼叫)",

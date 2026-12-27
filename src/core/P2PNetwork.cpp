@@ -189,6 +189,7 @@ P2PNetwork::Conn *P2PNetwork::getOrCreateOutConn(const QString &id) {
 
     auto *c = new Conn;
     c->sock = new QTcpSocket(this);
+    c->peerId = id;
     m_out.insert(id, c);
     m_all.append(c);
     c->sock->setReadBufferSize(MAX_MESSAGE_LINE_BYTES + 1);
@@ -247,7 +248,16 @@ void P2PNetwork::handleTcp(const QJsonObject &msg, Conn *c) {
     const QString type = msg.value("type").toString();
     const QString sid = msg.value("id").toString();
 
-    if (m_in.contains(c) && !sid.isEmpty() && !m_out.contains(sid)) m_out.insert(sid, c);
+    if (sid.isEmpty() || sid == clientId) return;
+    if (c->peerId.isEmpty()) c->peerId = sid;
+    else if (c->peerId != sid) return;   // jedna veza ne može da govori u ime više korisnika
+
+    // Ulazna veza se koristi za odgovore samo ako stiže sa adrese na kojoj je taj korisnik otkriven.
+    if (m_in.contains(c) && !m_out.contains(sid)) {
+        const Peer *known = m_um->getPeer(sid);
+        if (known && QHostAddress(known->ip).isEqual(c->sock->peerAddress(), QHostAddress::TolerantConversion))
+            m_out.insert(sid, c);
+    }
 
     const QString channel = msg.value("channel").toString();
     const QString mid = msg.value("message_id").toString();

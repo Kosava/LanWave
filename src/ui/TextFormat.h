@@ -15,7 +15,7 @@ extern const QList<QPair<QString, QStringList>> EMOJI_CATEGORIES;   // redosled 
 extern const QHash<QString, QString> GLYPH_TO_SMILEY_KIND;
 extern const QList<QPair<QString, QString>> SLASH_COMMANDS;         // (komanda, i18n ključ)
 
-QString htmlEscape(const QString &s);              // kao Python html.escape(quote=True)
+QString htmlEscape(const QString &s);
 QString convertEmoticons(const QString &text);     // ":)" -> "🙂"
 QString linkifyLine(const QString &line);
 QString applyLiteMarkdown(const QString &escaped);
