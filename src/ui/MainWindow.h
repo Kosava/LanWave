@@ -19,6 +19,7 @@
 #include <QActionGroup>
 #include <QComboBox>
 #include <QMainWindow>
+#include <QMessageBox>
 #include <QStatusBar>
 #include <QSet>
 #include <QSystemTrayIcon>
@@ -54,6 +55,8 @@ public:
     QComboBox *statusCombo() const { return m_statusCombo; }
     CustomTitleBar *titleBar() const { return m_titleBar; }
     QSystemTrayIcon *trayIcon() const { return m_tray; }
+    int waitingOffers() const { return int(m_offerQueue.size()); }
+    QMessageBox *offerBox() const { return m_offerBox; }
     bool isIgnored(const QString &id) const { return m_ignored.contains(id); }
     bool isBlocked(const QString &id) const { return m_blocked.contains(id); }
     ChatServer *dedicatedServer() const { return m_dedicated; }
@@ -119,12 +122,17 @@ private:
     void replayChannelHistory(ChatRoomWidget *room, const QString &name);
     void replayPrivateHistory(ChatRoomWidget *room, const QString &clientId);
     void renderHistoryEntry(ChatRoomWidget *room, const QJsonObject &entry);
-    void persistChannelEntry(const QString &channel, const QString &author, const QString &text, bool isSelf,
-                             const QString &kind = QStringLiteral("message"), const QString &path = QString(),
-                             const QJsonObject &extra = {});
-    void persistPrivateEntry(const QString &clientId, const QString &displayName, const QString &author,
-                             const QString &text, bool isSelf, const QString &kind = QStringLiteral("message"),
-                             const QString &path = QString(), const QJsonObject &extra = {});
+    void persistEntry(const QString &scope, const QString &key, const QString &displayName, const QString &id,
+                      const QString &senderId, const QString &author, const QString &text, bool isSelf,
+                      const QString &kind = QStringLiteral("message"), const QString &path = QString(),
+                      const QJsonObject &extra = {});
+    void persistEdit(const QString &scope, const QString &key, const QString &id, const QString &sender, const QString &text);
+    void persistDelete(const QString &scope, const QString &key, const QString &id, const QString &sender);
+    void persistMarks(ChatRoomWidget *room, const QString &scope, const QString &key, const QString &id);
+    bool alreadyReceived(ChatRoomWidget *room, const QString &scope, const QString &key, const QString &id,
+                         const QString &sender, const QString &channel);
+    void showNextOffer();
+    void answerFileOffer(const QString &senderId, const QJsonObject &info, bool accepted);
 
     // reakcije/pin/edit/delete/typing
     void onReactionReceived(const QString &senderId, const QString &channel, const QString &messageId, const QString &emoji);
@@ -191,6 +199,9 @@ private:
     int m_recvPort = 0;
     QHash<QString, FileSendTask *> m_activeSends;
     QHash<QString, PendingOffer> m_pendingOffers;
+    QList<QPair<QString, QJsonObject>> m_offerQueue;   // ponude fajlova koje čekaju odgovor
+    QMessageBox *m_offerBox = nullptr;
+    QHash<QString, double> m_lastBuzz;
     QHash<QString, PendingSend> m_pendingSends;
     QSet<QString> m_ephemeral;
     QSet<QString> m_ignored, m_blocked;

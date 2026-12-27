@@ -18,6 +18,8 @@ class SimulatedClient : public ServerClientNetwork {
 public:
     using ServerClientNetwork::ServerClientNetwork;
     using INetwork::retryPending;
+    using INetwork::acknowledge;
+    using INetwork::requeueAll;
     QSet<QString> ready;
     QList<QJsonObject> sent;
     bool writeText(const QString &to, const QByteArray &line) override {
@@ -141,13 +143,14 @@ private slots:
 
     void chat_history_basic() {
         QTemporaryDir d;
-        const QString path = d.filePath("sub/history.json");
+        const QString path = d.filePath("sub/history.db");
         {
             ChatHistoryManager h(path);
             for (int i = 0; i < 350; ++i)
                 h.appendChannelMessage("Main Channel", {{"author", "A"}, {"text", QString("msg %1").arg(i)},
                                                         {"timestamp", QString("2026-01-01T00:00:%1").arg(i % 60, 2, 10, QChar('0'))}});
             QCOMPARE(h.channelMessages("Main Channel").size(), 300);
+            QCOMPARE(h.channelMessages("Main Channel", ChatHistoryManager::ALL).size(), 350);
             QCOMPARE(h.channelMessages("Main Channel").first().toObject().value("text").toString(), QString("msg 50"));
             h.appendPrivateMessage("id1", "Marko", {{"author", "Marko"}, {"text", "Zdravo Šđčćž"}, {"timestamp", "2027-01-01T00:00:00"}});
             h.appendPrivateMessage("id1", "Marko2", {{"author", "Marko"}, {"text", "Opet"}, {"timestamp", "2027-01-01T00:00:01"}});
@@ -172,20 +175,19 @@ private slots:
 
     void damaged_history_is_kept_aside() {
         QTemporaryDir d;
-        const QString path = d.filePath("h.json");
-        {
-            ChatHistoryManager h(path);
-            h.appendChannelMessage("k", {{"text", "stara"}});
-        }
+        const QString path = d.filePath("h.db");
+        { ChatHistoryManager h(path); h.appendChannelMessage("k", {{"text", "stara"}}); }
         QCOMPARE(QFile::permissions(path) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
         QFile f(path);
-        QVERIFY(f.open(QIODevice::ReadWrite));
-        QVERIFY(f.resize(f.size() / 2));
-        const QByteArray damaged = f.readAll();
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        const QByteArray damaged(8192, 'x');
+        f.write(damaged);
         f.close();
-        ChatHistoryManager h(path);
-        h.appendChannelMessage("k", {{"text", "nova"}});
-        const QStringList backups = QDir(d.path()).entryList({"h.json.ostecen-*"});
+        {
+            ChatHistoryManager h(path);
+            QVERIFY(h.appendChannelMessage("k", {{"text", "nova"}}));
+        }
+        const QStringList backups = QDir(d.path()).entryList({"h.db.ostecen-*"});
         QCOMPARE(backups.size(), 1);
         QFile b(d.filePath(backups.first()));
         QVERIFY(b.open(QIODevice::ReadOnly));
@@ -193,16 +195,68 @@ private slots:
         QCOMPARE(ChatHistoryManager(path).channelMessages("k").size(), 1);
     }
 
-    void chat_history_reads_file() {
+    void history_imports_json_once() {
         QTemporaryDir d;
-        QFile f(d.filePath("py.json"));
+        QFile f(d.filePath("h.json"));
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write(R"({"channels":{"Main Channel":[{"author":"x","text":"šta","timestamp":"t","is_self":false,"kind":"message"}]},
                     "private":{"u":{"display_name":"U","messages":[{"author":"U","text":"hi"}]}}})");
         f.close();
-        ChatHistoryManager h(d.filePath("py.json"));
-        QCOMPARE(h.channelMessages("Main Channel").first().toObject().value("text").toString(), QString("šta"));
-        QCOMPARE(h.privateDisplayName("u"), QString("U"));
+        for (int i = 0; i < 2; ++i) {
+            ChatHistoryManager h(d.filePath("h.db"));
+            QCOMPARE(h.channelMessages("Main Channel").size(), 1);
+            QCOMPARE(h.channelMessages("Main Channel").first().toObject().value("text").toString(), QString("šta"));
+            QCOMPARE(h.privateDisplayName("u"), QString("U"));
+            QCOMPARE(h.privateMessages("u").size(), 1);
+        }
+        QVERIFY(!QFile::exists(f.fileName()));
+        QVERIFY(QFile::exists(f.fileName() + ".uvezeno"));
+        ChatHistoryManager(d.filePath("h.db")).clearAll();
+        QVERIFY(!QFile::exists(f.fileName() + ".uvezeno"));   // brisanje važi i za staru kopiju
+    }
+
+    void history_edit_delete_and_duplicates() {
+        QTemporaryDir d;
+        const QString path = d.filePath("h.db");
+        {
+            ChatHistoryManager h(path);
+            const QJsonObject e{{"mid", "m1"}, {"sender", "ana"}, {"author", "Ana"}, {"text", "tajna"}, {"path", "/x"}};
+            QVERIFY(h.appendChannelMessage("k", e));
+            QVERIFY(!h.appendChannelMessage("k", e));
+            QVERIFY(h.appendPrivateMessage("ana", "Ana", e));   // drugi razgovor, isti ID
+            QVERIFY(h.contains("channel", "k", "m1"));
+            QVERIFY(!h.patch("channel", "k", "m1", {{"text", "krađa"}}, "eva"));
+            QVERIFY(h.patch("channel", "k", "m1", {{"text", "nova"}, {"edited", true}}, "ana"));
+            QCOMPARE(h.searchAll("nova").size(), 1);
+            QVERIFY(h.patch("channel", "k", "m1", {{"text", ""}, {"deleted", true}, {"path", QJsonValue::Null}}, "ana"));
+            QVERIFY(!h.patch("channel", "k", "m1", {{"text", "opet"}}, "ana"));
+        }
+        ChatHistoryManager h(path);
+        const auto e = h.channelMessages("k").first().toObject();
+        QVERIFY(e.value("deleted").toBool() && !e.contains("path"));
+        QCOMPARE(h.searchAll("tajna").size(), 1);   // ostaje samo privatna
+    }
+
+    void outbox_waits_for_confirmation() {
+        UserManager users("self");
+        SimulatedClient client(&users, "self", "Alen", "localhost", 1);
+        client.setAckTimeout(40);
+        client.ready = {"a", "tih"};
+        client.sendPrivateMessage("a", "x", "m1");
+        QCOMPARE(client.pendingCount(), 0);
+        QCOMPARE(client.unconfirmedCount(), 1);
+        client.acknowledge("b", "m1");   // tuđa potvrda ne važi
+        QTRY_VERIFY(client.sent.size() >= 2);
+        client.acknowledge("a", "m1");
+        QCOMPARE(client.unconfirmedCount(), 0);
+        client.sendPrivateMessage("tih", "y", "m2");
+        client.ready.remove("tih");
+        client.requeueAll();
+        QCOMPARE(client.pendingCount(), 1);
+        client.ready.insert("tih");
+        client.sent.clear();
+        QTRY_COMPARE(client.unconfirmedCount() + client.pendingCount(), 0);   // odustaje posle više pokušaja
+        QCOMPARE(client.sent.size(), ACK_MAX_ATTEMPTS);
     }
 
     void user_manager() {

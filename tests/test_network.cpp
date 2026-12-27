@@ -296,6 +296,62 @@ private slots:
         QVERIFY(!timer || !timer->isActive());
     }
 
+    void server_limits_message_flood() {
+        const int port = freePort();
+        ChatServer srv(port);
+        srv.setMaxMessagesPerWindow(20);
+        QVERIFY(srv.start());
+        QTcpSocket raw;
+        raw.connectToHost("127.0.0.1", port);
+        QVERIFY(raw.waitForConnected(2000));
+        QSignalSpy closed(&raw, &QTcpSocket::disconnected);
+        raw.write(toLine({{"type", MSG_HELLO}, {"id", "id-e"}}));
+        for (int i = 0; i < 30; ++i) raw.write(toLine({{"type", MSG_TYPING}, {"channel", "x"}}));
+        QTRY_COMPARE(closed.count(), 1);
+    }
+
+    void server_confirms_channel_message() {
+        const int port = freePort();
+        ChatServer srv(port);
+        QVERIFY(srv.start());
+        Client a("id-a", "Ana", port), b("id-b", "Bora", port);
+        a.net->start();
+        b.net->start();
+        QTRY_VERIFY(a.um->getPeer("id-b") && b.um->getPeer("id-a"));
+        QSignalSpy priv(b.net, &INetwork::privateMessageReceived);
+        a.net->sendChatMessage(MAIN_CHANNEL, "x");
+        QTRY_COMPARE(a.net->unconfirmedCount(), 0);
+        a.net->setAckTimeout(100);
+        const auto mid = a.net->sendPrivateMessage("id-b", "y");
+        QTRY_VERIFY(priv.count() >= 2);   // bez potvrde se ponavlja
+        b.net->sendReceipt("id-a", QString(), mid, false);
+        QTRY_COMPARE(a.net->unconfirmedCount(), 0);
+    }
+
+    void relay_does_not_buffer_for_slow_receiver() {
+        const int port = freePort();
+        ChatServer srv(port);
+        QVERIFY(srv.start());
+        QTcpSocket rx, tx;
+        rx.setReadBufferSize(65536);   // primalac ne čita
+        rx.connectToHost("127.0.0.1", srv.fileRelayPort());
+        tx.connectToHost("127.0.0.1", srv.fileRelayPort());
+        QVERIFY(rx.waitForConnected(2000) && tx.waitForConnected(2000));
+        rx.write(toLine({{"role", "recv"}, {"transfer_id", "s"}}));
+        tx.write(toLine({{"role", "send"}, {"transfer_id", "s"}}));
+        const QByteArray body(48 * 1024 * 1024, 'z');
+        tx.write(body);
+        QTest::qWait(700);
+        QVERIFY2(tx.bytesToWrite() > 16 * 1024 * 1024, qPrintable(QString::number(tx.bytesToWrite())));
+        rx.setReadBufferSize(0);
+        QByteArray got;
+        connect(&rx, &QTcpSocket::readyRead, &rx, [&] { got += rx.readAll(); });
+        got += rx.readAll();
+        tx.disconnectFromHost();
+        QTRY_COMPARE_WITH_TIMEOUT(got.size(), body.size(), 15000);
+        QTRY_COMPARE(rx.state(), QAbstractSocket::UnconnectedState);
+    }
+
     void client_leaves_unresponsive_server() {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost, 0));

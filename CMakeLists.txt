@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(LanWave VERSION 1.2.1 LANGUAGES CXX)
+project(LanWave VERSION 1.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,7 +19,7 @@ option(LANWAVE_BUILD_TESTS "Build unit/integration tests" ON)
 option(LANWAVE_BUILD_PLUGINS "Build example plugins" ON)
 option(LANWAVE_ENABLE_X11_HOTKEY "Native X11 global hotkey (Linux)" ON)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Network Multimedia)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Network Multimedia Sql)
 
 # ----------------------------------------------------------------- X11 hotkey
 set(LANWAVE_HAVE_X11 OFF)
@@ -52,7 +52,7 @@ target_include_directories(lanwave_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(lanwave_lib PUBLIC
     LANWAVE_VERSION_STR="${PROJECT_VERSION}")
 target_link_libraries(lanwave_lib PUBLIC
-    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Multimedia)
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Multimedia Qt6::Sql)
 if(LANWAVE_HAVE_X11)
     target_compile_definitions(lanwave_lib PUBLIC LANWAVE_HAVE_X11=1)
     target_link_libraries(lanwave_lib PUBLIC X11::X11)

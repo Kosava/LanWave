@@ -28,6 +28,7 @@ private:
     void onPreambleRead(QTcpSocket *s);
     void wirePair(QTcpSocket *a, QTcpSocket *b);
     void onSideDisconnected(QTcpSocket *s);
+    void expire(QTcpSocket *s);
 
     QTcpServer *m_server;
     QHash<QTcpSocket *, QByteArray> m_preamble;
@@ -45,6 +46,7 @@ public:
     int port() const { return m_port; }
     int fileRelayPort() const { return m_fileRelayPort; }
     int clientCount() const;
+    void setMaxMessagesPerWindow(int n) { m_maxPerWindow = n; }
     void setTimeouts(int silentMs, int loginMs, int checkEveryMs);
 
 signals:
@@ -61,6 +63,8 @@ private:
         QJsonObject info;
         QElapsedTimer lastReceived;
         bool closing = false;
+        qint64 windowStart = 0;     // ograničenje broja poruka
+        int inWindow = 0;
     };
     void onNewConnection();
     void onReadyRead(Handle *h);
@@ -79,6 +83,8 @@ private:
     QList<Handle *> m_clients;
     QTimer m_watchdog;
     int m_silentMs, m_loginMs;
+    int m_maxPerWindow = 600;      // u 10 sekundi, po klijentu
+    QElapsedTimer m_clock;
     QJsonArray m_boardPosts;
 };
 

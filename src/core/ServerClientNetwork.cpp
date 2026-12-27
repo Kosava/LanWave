@@ -95,6 +95,7 @@ void ServerClientNetwork::onDisconnected() {
     m_buffer.clear();
     m_online.clear();
     m_fileRelayPort = 0;
+    requeueAll();
     emit connectionStateChanged(false);
     for (const Peer &p : m_um->allPeers()) m_um->markOffline(p.clientId);
 }
@@ -153,6 +154,10 @@ void ServerClientNetwork::handle(const QJsonObject &msg) {
         return;
     }
 
+    if (type == MSG_ACK) {   // server je primio poruku za kanal
+        acknowledge(QString(), msg.value("message_id").toString());
+        return;
+    }
     if (type == MSG_ERROR) {
         emit networkError(QStringLiteral("Server: %1").arg(msg.value("text").toString()));
         return;
@@ -175,8 +180,10 @@ void ServerClientNetwork::handle(const QJsonObject &msg) {
         emit chatMessageReceived(msg.value("channel").toString(MAIN_CHANNEL), sid, msg.value("text").toString(), mid);
     } else if (type == MSG_RECEIPT) {
         if (!sid.isEmpty() && sid != clientId && !mid.isEmpty() && msg.value("target_id").toString() == clientId
-            && msg.value("read").isBool())
+            && msg.value("read").isBool()) {
+            acknowledge(sid, mid);
             emit receiptReceived(sid, channel, mid, msg.value("read").toBool());
+        }
     } else if (type == MSG_PRIVATE) {
         emit privateMessageReceived(sid, msg.value("text").toString(), mid);
     } else if (type == MSG_PING) {

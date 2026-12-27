@@ -1,101 +1,211 @@
 #include "ChatHistory.h"
 #include "JsonStore.h"
 
-#include <algorithm>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QUuid>
 
 namespace bc {
 
-ChatHistoryManager::ChatHistoryManager(const QString &storagePath) : m_path(storagePath) { load(); }
+static QString needleFor(const QJsonObject &e) {
+    return (e.value("text").toString() + '\n' + e.value("author").toString()).toLower();
+}
+static QString toText(const QJsonObject &e) { return QString::fromUtf8(QJsonDocument(e).toJson(QJsonDocument::Compact)); }
+static QJsonObject fromText(const QString &s) { return QJsonDocument::fromJson(s.toUtf8()).object(); }
+static QVariant orNull(const QString &s) { return s.isEmpty() ? QVariant() : QVariant(s); }
 
-void ChatHistoryManager::load() {
-    const QJsonObject o = loadJson(m_path, JsonRoot::Object).object();
-    m_channels = o.value(QStringLiteral("channels")).toObject();
-    m_private = o.value(QStringLiteral("private")).toObject();
+static bool run(QSqlQuery &q) {
+    if (q.exec()) return true;
+    qWarning("LanWave: greška istorije: %s", qPrintable(q.lastError().text()));
+    return false;
 }
 
-void ChatHistoryManager::save() const {
-    QJsonObject root;
-    root.insert(QStringLiteral("channels"), m_channels);
-    root.insert(QStringLiteral("private"), m_private);
-    saveJson(m_path, QJsonDocument(root));
+static QString legacyPath(const QString &db) {
+    const QFileInfo fi(db);
+    return fi.dir().filePath(fi.completeBaseName() + QStringLiteral(".json"));
 }
 
-static QJsonArray trimmed(QJsonArray a) {
-    while (a.size() > ChatHistoryManager::MAX_MESSAGES_PER_ROOM) a.removeFirst();
-    return a;
+ChatHistoryManager::ChatHistoryManager(const QString &databasePath)
+    : m_path(databasePath), m_connection("lanwave-" + QUuid::createUuid().toString(QUuid::Id128)) {
+    QDir().mkpath(QFileInfo(m_path).absolutePath());
+    bool fresh = !QFile::exists(m_path);
+    m_db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connection);
+    m_db.setDatabaseName(m_path);
+    if (!open()) {
+        m_db.close();
+        const QString mark = ".ostecen-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz");
+        if (QFile::rename(m_path, m_path + mark)) {
+            for (const char *side : {"-wal", "-shm"})
+                if (QFile::exists(m_path + side)) QFile::rename(m_path + side, m_path + mark + side);
+            qWarning("LanWave: neispravna istorija je sačuvana kao %s", qPrintable(m_path + mark));
+            fresh = true;
+        }
+        if (!open()) {
+            qWarning("LanWave: istorija neće biti sačuvana (%s)", qPrintable(m_db.lastError().text()));
+            m_db.close();
+            m_db.setDatabaseName(QStringLiteral(":memory:"));
+            open();
+            fresh = false;
+        }
+    }
+    if (fresh) importJson();
 }
 
-QJsonArray ChatHistoryManager::channelMessages(const QString &name) const {
-    return m_channels.value(name).toArray();
+ChatHistoryManager::~ChatHistoryManager() {
+    m_db.close();
+    m_db = QSqlDatabase();
+    QSqlDatabase::removeDatabase(m_connection);
 }
 
-void ChatHistoryManager::appendChannelMessage(const QString &name, const QJsonObject &entry) {
-    QJsonArray a = m_channels.value(name).toArray();
-    a.append(entry);
-    m_channels.insert(name, trimmed(a));
-    save();
+bool ChatHistoryManager::open() {
+    if (!m_db.open()) return false;
+    const QString name = m_db.databaseName();
+    if (name != QLatin1String(":memory:"))
+        QFile::setPermissions(name, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    QSqlQuery q(m_db);
+    for (const char *sql : {
+             "PRAGMA busy_timeout=2000", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL", "PRAGMA secure_delete=ON",
+             "CREATE TABLE IF NOT EXISTS rooms(scope TEXT NOT NULL, room TEXT NOT NULL, display TEXT, PRIMARY KEY(scope, room))",
+             "CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, "
+             "room TEXT NOT NULL, mid TEXT, sender TEXT, ts TEXT, needle TEXT, entry TEXT NOT NULL)",
+             "CREATE INDEX IF NOT EXISTS messages_room ON messages(scope, room, seq)",
+             "CREATE UNIQUE INDEX IF NOT EXISTS messages_mid ON messages(scope, room, mid) WHERE mid IS NOT NULL",
+             "PRAGMA user_version=1"})
+        if (!q.exec(QLatin1String(sql))) return false;
+    return q.exec("PRAGMA quick_check(1)") && q.next() && q.value(0).toString() == QLatin1String("ok");
 }
 
-void ChatHistoryManager::clearChannel(const QString &name) {
-    if (m_channels.contains(name)) { m_channels.remove(name); save(); }
+void ChatHistoryManager::importJson() {
+    const QString json = legacyPath(m_path);
+    if (!QFile::exists(json)) return;
+    const QJsonObject root = loadJson(json, JsonRoot::Object).object();
+    if (root.isEmpty()) return;
+    bool ok = m_db.transaction();
+    const QJsonObject channels = root.value("channels").toObject(), priv = root.value("private").toObject();
+    for (auto it = channels.begin(); ok && it != channels.end(); ++it)
+        for (const auto &v : it.value().toArray()) ok = ok && append("channel", it.key(), it.key(), v.toObject());
+    for (auto it = priv.begin(); ok && it != priv.end(); ++it) {
+        const QJsonObject room = it.value().toObject();
+        for (const auto &v : room.value("messages").toArray())
+            ok = ok && append("private", it.key(), room.value("display_name").toString(it.key()), v.toObject());
+    }
+    if (ok && m_db.commit()) QFile::rename(json, json + ".uvezeno");
+    else m_db.rollback();   // stari fajl ostaje netaknut
 }
 
-QJsonArray ChatHistoryManager::privateMessages(const QString &clientId) const {
-    return m_private.value(clientId).toObject().value(QStringLiteral("messages")).toArray();
+void ChatHistoryManager::removeImportedCopy() { QFile::remove(legacyPath(m_path) + ".uvezeno"); }
+
+QJsonArray ChatHistoryManager::messages(const QString &scope, const QString &room, int limit) const {
+    QSqlQuery q(m_db);
+    q.prepare("SELECT entry FROM (SELECT seq, entry FROM messages WHERE scope=? AND room=? ORDER BY seq DESC LIMIT ?) ORDER BY seq");
+    q.addBindValue(scope);
+    q.addBindValue(room);
+    q.addBindValue(limit);
+    QJsonArray out;
+    if (run(q)) while (q.next()) out.append(fromText(q.value(0).toString()));
+    return out;
 }
 
-void ChatHistoryManager::appendPrivateMessage(const QString &clientId, const QString &displayName,
-                                              const QJsonObject &entry) {
-    QJsonObject room = m_private.value(clientId).toObject();
-    QJsonArray msgs = room.value(QStringLiteral("messages")).toArray();
-    msgs.append(entry);
-    room.insert(QStringLiteral("display_name"), displayName);
-    room.insert(QStringLiteral("messages"), trimmed(msgs));
-    m_private.insert(clientId, room);
-    save();
+bool ChatHistoryManager::append(const QString &scope, const QString &room, const QString &displayName, const QJsonObject &e) {
+    QSqlQuery r(m_db);
+    r.prepare("INSERT INTO rooms(scope, room, display) VALUES(?,?,?) ON CONFLICT(scope, room) DO UPDATE SET display=excluded.display");
+    r.addBindValue(scope);
+    r.addBindValue(room);
+    r.addBindValue(displayName);
+    if (!run(r)) return false;
+    QSqlQuery q(m_db);
+    q.prepare("INSERT OR IGNORE INTO messages(scope, room, mid, sender, ts, needle, entry) VALUES(?,?,?,?,?,?,?)");
+    q.addBindValue(scope);
+    q.addBindValue(room);
+    q.addBindValue(orNull(e.value("mid").toString()));
+    q.addBindValue(orNull(e.value("sender").toString()));
+    q.addBindValue(e.value("timestamp").toString());
+    q.addBindValue(needleFor(e));
+    q.addBindValue(toText(e));
+    return run(q) && q.numRowsAffected() == 1;
 }
 
-void ChatHistoryManager::clearPrivate(const QString &clientId) {
-    if (m_private.contains(clientId)) { m_private.remove(clientId); save(); }
+bool ChatHistoryManager::contains(const QString &scope, const QString &room, const QString &mid) const {
+    if (mid.isEmpty()) return false;
+    QSqlQuery q(m_db);
+    q.prepare("SELECT 1 FROM messages WHERE scope=? AND room=? AND mid=?");
+    q.addBindValue(scope);
+    q.addBindValue(room);
+    q.addBindValue(mid);
+    return run(q) && q.next();
+}
+
+bool ChatHistoryManager::patch(const QString &scope, const QString &room, const QString &mid, const QJsonObject &changes,
+                               const QString &sender) {
+    if (mid.isEmpty()) return false;
+    QSqlQuery q(m_db);
+    q.prepare("SELECT seq, sender, entry FROM messages WHERE scope=? AND room=? AND mid=?");
+    q.addBindValue(scope);
+    q.addBindValue(room);
+    q.addBindValue(mid);
+    if (!run(q) || !q.next()) return false;
+    if (!sender.isEmpty() && q.value(1).toString() != sender) return false;
+    const auto seq = q.value(0);
+    QJsonObject e = fromText(q.value(2).toString());
+    q.finish();
+    if (e.value("deleted").toBool()) return false;
+    for (auto it = changes.begin(); it != changes.end(); ++it) {
+        if (it.value().isNull()) e.remove(it.key());
+        else e.insert(it.key(), it.value());
+    }
+    QSqlQuery u(m_db);
+    u.prepare("UPDATE messages SET entry=?, needle=? WHERE seq=?");
+    u.addBindValue(toText(e));
+    u.addBindValue(needleFor(e));
+    u.addBindValue(seq);
+    return run(u);
+}
+
+void ChatHistoryManager::clear(const QString &scope, const QString &room) {
+    for (const char *sql : {"DELETE FROM messages WHERE scope=? AND room=?", "DELETE FROM rooms WHERE scope=? AND room=?"}) {
+        QSqlQuery q(m_db);
+        q.prepare(QLatin1String(sql));
+        q.addBindValue(scope);
+        q.addBindValue(room);
+        run(q);
+    }
+    QSqlQuery(m_db).exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    removeImportedCopy();
 }
 
 void ChatHistoryManager::clearAll() {
-    m_channels = QJsonObject();
-    m_private = QJsonObject();
-    save();
+    QSqlQuery q(m_db);
+    q.exec("DELETE FROM messages");
+    q.exec("DELETE FROM rooms");
+    q.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    removeImportedCopy();
 }
 
 QString ChatHistoryManager::privateDisplayName(const QString &clientId) const {
-    return m_private.value(clientId).toObject().value(QStringLiteral("display_name")).toString(clientId);
+    QSqlQuery q(m_db);
+    q.prepare("SELECT display FROM rooms WHERE scope='private' AND room=?");
+    q.addBindValue(clientId);
+    return run(q) && q.next() && !q.value(0).toString().isEmpty() ? q.value(0).toString() : clientId;
 }
 
 QList<SearchResult> ChatHistoryManager::searchAll(const QString &queryIn, int limit) const {
     const QString query = queryIn.trimmed().toLower();
     QList<SearchResult> res;
     if (query.isEmpty()) return res;
-    auto matches = [&](const QJsonObject &e) {
-        return e.value(QStringLiteral("text")).toString().toLower().contains(query) ||
-               e.value(QStringLiteral("author")).toString().toLower().contains(query);
-    };
-    for (auto it = m_channels.begin(); it != m_channels.end(); ++it) {
-        for (const QJsonValue &v : it.value().toArray()) {
-            const QJsonObject e = v.toObject();
-            if (matches(e)) res.append({QStringLiteral("channel"), it.key(), it.key(), e});
-        }
-    }
-    for (auto it = m_private.begin(); it != m_private.end(); ++it) {
-        const QJsonObject room = it.value().toObject();
-        const QString label = room.value(QStringLiteral("display_name")).toString(it.key());
-        for (const QJsonValue &v : room.value(QStringLiteral("messages")).toArray()) {
-            const QJsonObject e = v.toObject();
-            if (matches(e)) res.append({QStringLiteral("private"), it.key(), label, e});
-        }
-    }
-    std::stable_sort(res.begin(), res.end(), [](const SearchResult &a, const SearchResult &b) {
-        return a.entry.value(QStringLiteral("timestamp")).toString() >
-               b.entry.value(QStringLiteral("timestamp")).toString();
-    });
-    if (res.size() > limit) res = res.mid(0, limit);
+    QSqlQuery q(m_db);
+    q.prepare("SELECT m.scope, m.room, COALESCE(r.display, m.room), m.entry FROM messages m "
+              "LEFT JOIN rooms r ON r.scope=m.scope AND r.room=m.room "
+              "WHERE instr(m.needle, ?) > 0 ORDER BY m.ts DESC, m.seq DESC LIMIT ?");
+    q.addBindValue(query);
+    q.addBindValue(limit);
+    if (run(q))
+        while (q.next())
+            res.append({q.value(0).toString(), q.value(1).toString(), q.value(2).toString(), fromText(q.value(3).toString())});
     return res;
 }
 

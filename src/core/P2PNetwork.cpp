@@ -160,6 +160,7 @@ void P2PNetwork::onNewConnection() {
 
 void P2PNetwork::dropConn(Conn *c) {
     if (!m_all.contains(c)) return;
+    if (!c->peerId.isEmpty()) requeue(c->peerId);
     m_in.removeAll(c);
     for (auto it = m_out.begin(); it != m_out.end();) {
         if (it.value() == c) it = m_out.erase(it);
@@ -266,8 +267,10 @@ void P2PNetwork::handleTcp(const QJsonObject &msg, Conn *c) {
         emit chatMessageReceived(msg.value("channel").toString(MAIN_CHANNEL), sid, msg.value("text").toString(), mid);
     } else if (type == MSG_RECEIPT) {
         if (!sid.isEmpty() && sid != clientId && !mid.isEmpty() && msg.value("target_id").toString() == clientId
-            && msg.value("read").isBool())
+            && msg.value("read").isBool()) {
+            acknowledge(sid, mid);
             emit receiptReceived(sid, channel, mid, msg.value("read").toBool());
+        }
     } else if (type == MSG_PRIVATE) {
         emit privateMessageReceived(sid, msg.value("text").toString(), mid);
     } else if (type == MSG_PING) {

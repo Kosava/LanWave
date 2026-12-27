@@ -8,6 +8,19 @@
 
 namespace bc {
 
+static constexpr qint64 RelayBuffer = 1024 * 1024;
+static constexpr int MaxRelaySockets = 512;
+static constexpr int MaxClients = 512;
+static constexpr int MaxBoardPosts = 500;
+static constexpr int MaxBoardText = 4000;
+static constexpr qint64 RateWindowMs = 10000;
+
+// Prosleđuje samo onoliko koliko druga strana stiže da primi; ostatak čeka kod pošiljaoca.
+static void pump(QTcpSocket *src, QTcpSocket *dst) {
+    if (dst->state() != QAbstractSocket::ConnectedState) { src->readAll(); return; }
+    while (src->bytesAvailable() > 0 && dst->bytesToWrite() < RelayBuffer) dst->write(src->read(65536));
+}
+
 // ===================================================================== FileRelay
 FileRelay::FileRelay(QObject *parent) : QObject(parent) {
     m_server = new QTcpServer(this);
@@ -31,6 +44,9 @@ void FileRelay::onNewConnection() {
     while (m_server->hasPendingConnections()) {
         QTcpSocket *s = m_server->nextPendingConnection();
         s->setParent(this);
+        s->setReadBufferSize(RelayBuffer);
+        if (m_preamble.size() + m_pending.size() >= MaxRelaySockets) { s->abort(); s->deleteLater(); continue; }
+        expire(s);
         m_preamble.insert(s, QByteArray());
         connect(s, &QTcpSocket::readyRead, this, [this, s] { onPreambleRead(s); });
         connect(s, &QTcpSocket::disconnected, this, [this, s] { onSideDisconnected(s); });
@@ -76,8 +92,9 @@ void FileRelay::onPreambleRead(QTcpSocket *s) {
     // tek onda ono što je u međuvremenu ostalo neprocitano u OS baferima.
     if (!partner.leftover.isEmpty()) s->write(partner.leftover);
     if (!rest.isEmpty()) partner.sock->write(rest);
-    if (partner.sock->bytesAvailable()) s->write(partner.sock->readAll());
-    if (s->bytesAvailable()) partner.sock->write(s->readAll());
+    if (partner.sock->state() != QAbstractSocket::ConnectedState) s->write(partner.sock->readAll());
+    else pump(partner.sock, s);
+    pump(s, partner.sock);
     // Pošiljalac je mogao da završi i zatvori vezu dok je čekao primaoca:
     // sve njegove bajtove smo upravo prosledili, pa zatvori i drugu stranu
     // (disconnectFromHost prvo isprazni bafer za pisanje).
@@ -88,18 +105,32 @@ void FileRelay::onPreambleRead(QTcpSocket *s) {
 }
 
 void FileRelay::wirePair(QTcpSocket *a, QTcpSocket *b) {
-    auto pump = [](QTcpSocket *src, QTcpSocket *dst) {
-        if (dst->state() == QAbstractSocket::ConnectedState) dst->write(src->readAll());
-        else src->readAll();
+    const auto direction = [](QTcpSocket *src, QTcpSocket *dst) {
+        QPointer<QTcpSocket> from(src), to(dst);
+        connect(src, &QTcpSocket::readyRead, dst, [from, to] { if (from && to) pump(from, to); });
+        connect(dst, &QTcpSocket::bytesWritten, src, [from, to] { if (from && to) pump(from, to); });
+        connect(src, &QTcpSocket::disconnected, dst, [from, to] {
+            if (!to || to->state() != QAbstractSocket::ConnectedState) return;
+            if (from) to->write(from->readAll());   // najviše RelayBuffer
+            to->disconnectFromHost();
+        });
     };
-    auto onDisc = [](QTcpSocket *other) {
-        if (other->state() == QAbstractSocket::ConnectedState) other->disconnectFromHost();
-    };
-    QPointer<QTcpSocket> pa(a), pb(b);
-    connect(a, &QTcpSocket::readyRead, a, [pa, pb, pump] { if (pa && pb) pump(pa, pb); });
-    connect(b, &QTcpSocket::readyRead, b, [pa, pb, pump] { if (pa && pb) pump(pb, pa); });
-    connect(a, &QTcpSocket::disconnected, a, [pb, onDisc] { if (pb) onDisc(pb); });
-    connect(b, &QTcpSocket::disconnected, b, [pa, onDisc] { if (pa) onDisc(pa); });
+    direction(a, b);
+    direction(b, a);
+}
+
+void FileRelay::expire(QTcpSocket *s) {
+    QPointer<QTcpSocket> guard(s);
+    QTimer::singleShot(60000, this, [this, guard] {
+        if (!guard) return;
+        const QString tid = m_pendingId.value(guard);
+        if (tid.isEmpty() && !m_preamble.contains(guard)) return;   // već spregnut
+        m_preamble.remove(guard);
+        m_pendingId.remove(guard);
+        if (m_pending.value(tid).sock == guard) m_pending.remove(tid);
+        guard->abort();
+        guard->deleteLater();
+    });
 }
 
 void FileRelay::onSideDisconnected(QTcpSocket *s) {
@@ -110,17 +141,7 @@ void FileRelay::onSideDisconnected(QTcpSocket *s) {
         if (it != m_pending.end() && it->sock == s) {
             if (s->bytesAvailable() > 0 || !it->leftover.isEmpty()) {
                 // Pošiljalac je već završio slanje (npr. mali fajl) a primalac
-                // još nije stigao: ne bacaj već primljene bajtove - čuvaj
-                // vezu u "pending" stanju do 60 s dok se druga strana ne pojavi.
-                QPointer<QTcpSocket> guard(s);
-                QTimer::singleShot(60000, this, [this, guard, tid] {
-                    auto pit = m_pending.find(tid);
-                    if (guard && pit != m_pending.end() && pit->sock == guard.data()) {
-                        m_pending.erase(pit);
-                        m_pendingId.remove(guard.data());
-                        guard->deleteLater();
-                    }
-                });
+                // još nije stigao: čuvaj primljene bajtove dok ne istekne expire().
                 return;
             }
             m_pending.erase(it);
@@ -135,6 +156,7 @@ ChatServer::ChatServer(int port, QObject *parent) : QObject(parent), m_port(port
     m_server = new QTcpServer(this);
     connect(m_server, &QTcpServer::newConnection, this, &ChatServer::onNewConnection);
     m_relay = new FileRelay(this);
+    m_clock.start();
     setTimeouts(HEARTBEAT_TIMEOUT_MS, LOGIN_TIMEOUT_MS, 5000);
     connect(&m_watchdog, &QTimer::timeout, this, &ChatServer::dropSilentClients);
 }
@@ -166,6 +188,7 @@ void ChatServer::onNewConnection() {
     while (m_server->hasPendingConnections()) {
         QTcpSocket *s = m_server->nextPendingConnection();
         s->setParent(this);
+        if (m_clients.size() >= MaxClients) { s->abort(); s->deleteLater(); continue; }
         auto *h = new Handle;
         h->sock = s;
         h->lastReceived.start();
@@ -184,6 +207,8 @@ void ChatServer::onReadyRead(Handle *h) {
     QJsonObject msg;
     MessageRead result;
     while ((result = takeMessage(h->buffer, &msg)) == MessageRead::Ready) {
+        if (m_clock.elapsed() - h->windowStart >= RateWindowMs) { h->windowStart = m_clock.elapsed(); h->inWindow = 0; }
+        if (++h->inWindow > m_maxPerWindow) { reject(h, QStringLiteral("Previše poruka za kratko vreme.")); return; }
         handleMessage(h, msg);
         if (!m_clients.contains(h) || h->closing) return;
     }
@@ -278,7 +303,14 @@ void ChatServer::handleMessage(Handle *h, QJsonObject msg) {
     if (!relayed.contains(type)) return;
     msg.insert("id", h->clientId);   // pošiljaoca određuje server, ne poruka
 
-    if (type == MSG_BOARD_POST) m_boardPosts.append(msg.value("post").toObject());
+    if (type == MSG_BOARD_POST) {
+        QJsonObject post = msg.value("post").toObject();
+        post = {{"author", post.value("author").toString().left(64)}, {"text", post.value("text").toString().left(MaxBoardText)},
+                {"timestamp", post.value("timestamp").toString().left(40)}};
+        msg.insert("post", post);
+        m_boardPosts.append(post);
+        while (m_boardPosts.size() > MaxBoardPosts) m_boardPosts.removeFirst();
+    }
 
     if (type == MSG_STATUS_UPDATE)
         h->info.insert("status", msg.value("status").toString(h->info.value("status").toString()));
@@ -292,6 +324,7 @@ void ChatServer::handleMessage(Handle *h, QJsonObject msg) {
     }
     if (type == MSG_PRIVATE) return;   // privatna poruka bez primaoca ne sme svima
     relay(msg, h);
+    if (type == MSG_CHAT) sendTo(h, {{"type", MSG_ACK}, {"message_id", msg.value("message_id")}});
 }
 
 void ChatServer::relay(const QJsonObject &msg, Handle *exclude) {

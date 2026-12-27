@@ -2,6 +2,8 @@
 #pragma once
 #include <QDateTime>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -63,6 +65,8 @@ public:
     QString myClientId;
     void applyReceipt(const QString &sender, const QString &id, bool read);
     void trackRead(const QString &id);
+    void restoreState(const QString &id, const QJsonObject &entry);   // izmene i oznake iz istorije
+    QJsonArray reactionsToJson(const QString &id) const;
     void clearConversation();
     void openGallery(const QString &id = {});
     QStringList galleryIds() const;

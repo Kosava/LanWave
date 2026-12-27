@@ -633,6 +633,42 @@ private slots:
         const QByteArray html = f.readAll();
         QVERIFY(!html.contains("<script>") && !html.contains("<img"));
     }
+    void changes_survive_restart() {
+        emit w->network()->privateMessageReceived("peer-9", "prvo", "h-1");
+        emit w->network()->privateMessageReceived("peer-9", "drugo", "h-2");
+        emit w->network()->editReceived("peer-9", QString(), "h-1", "prvo izmenjeno");
+        emit w->network()->reactionReceived("peer-9", QString(), "h-1", "👍");
+        emit w->network()->pinReceived("peer-9", QString(), "h-1", true);
+        auto *tabs = w->chatTabs();
+        emit tabs->tabCloseRequested(tabs->indexOf(tabs->getPrivateChat("peer-9")));
+        QVERIFY(!tabs->getPrivateChat("peer-9"));
+        emit w->network()->deleteReceived("peer-9", QString(), "h-2");   // dok je razgovor zatvoren
+        auto *room = w->getOrCreatePrivateRoom("peer-9", "Deveti");
+        const auto first = room->registry().value("h-1");
+        QCOMPARE(first.text, QString("prvo izmenjeno"));
+        QVERIFY(first.edited && first.pinned);
+        QCOMPARE(first.reactions.size(), 1);
+        QVERIFY(room->registry().value("h-2").deleted);
+        QVERIFY(!plain(room).contains("drugo"));
+        emit w->network()->privateMessageReceived("peer-9", "prvo", "h-1");   // ponovljeno slanje
+        QCOMPARE(room->registry().size(), 2);
+    }
+    void file_offers_wait_in_line() {
+        const auto offer = [&](const QString &from, int i) {
+            emit w->network()->fileOfferReceived(from, {{"transfer_id", QString("%1-%2").arg(from).arg(i)}, {"filename", "a.txt"}, {"size", 10}});
+        };
+        for (int i = 0; i < 8; ++i) offer("peer-1", i);
+        offer("peer-2", 0);
+        QCOMPARE(w->waitingOffers(), 6);   // najviše 5 po korisniku
+        QVERIFY(w->offerBox() && !w->offerBox()->isModal());
+        auto *first = w->offerBox();
+        first->button(QMessageBox::No)->click();
+        QTRY_VERIFY(w->offerBox() && w->waitingOffers() == 5);
+        for (auto *b : w->offerBox()->buttons())
+            if (b->text().contains("Odbij sve")) { b->click(); break; }
+        QCOMPARE(w->waitingOffers(), 0);
+        QVERIFY(!w->offerBox());
+    }
     void links_survive_markdown() {
         const QString star = processLine("https://a.rs/*x*/b **jako**");
         QVERIFY(star.contains("href=\"https://a.rs/*x*/b\""));

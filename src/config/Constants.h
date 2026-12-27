@@ -24,6 +24,8 @@ constexpr int DISCOVERY_TIMEOUT_S = 20;
 constexpr int PING_TIMEOUT_MS = 4000;
 constexpr int HEARTBEAT_INTERVAL_MS = 10000;   // server mod: klijent javlja da je živ
 constexpr int HEARTBEAT_TIMEOUT_MS = 30000;    // bez ijedne poruke -> veza je mrtva
+constexpr int ACK_TIMEOUT_MS = 10000;          // bez potvrde prijema -> pošalji ponovo
+constexpr int ACK_MAX_ATTEMPTS = 5;
 constexpr int LOGIN_TIMEOUT_MS = 10000;        // veza koja se ne prijavi (HELLO)
 constexpr int FILE_CHUNK_SIZE = 65536;
 
@@ -76,6 +78,7 @@ inline const QString MSG_RECEIPT = QStringLiteral("receipt");
 inline const QString MSG_TYPING = QStringLiteral("typing");
 inline const QString MSG_ROSTER = QStringLiteral("roster");
 inline const QString MSG_HEARTBEAT = QStringLiteral("heartbeat");
+inline const QString MSG_ACK = QStringLiteral("ack");
 inline const QString MSG_ERROR = QStringLiteral("error");
 
 inline const QString MAIN_CHANNEL = QStringLiteral("Main Channel");

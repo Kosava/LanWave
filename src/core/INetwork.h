@@ -1,6 +1,7 @@
 // Zajednički interfejs za oba mrežna backend-a (P2P i Server-klijent).
 // UI radi isključivo sa INetwork* - nema grananja po modu.
 #pragma once
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
@@ -13,7 +14,9 @@ class INetwork : public QObject {
     Q_OBJECT
 public:
     explicit INetwork(QObject *parent = nullptr);
-    int pendingCount() const { return m_outbox.size(); }
+    int pendingCount() const;        // još nije predato mreži
+    int unconfirmedCount() const { return int(m_outbox.size()) - pendingCount(); }
+    void setAckTimeout(int ms) { m_ackTimeoutMs = ms; m_retry.setInterval(qMax(20, ms / 2)); }
     void discardPendingFor(const QString &recipient);
     ~INetwork() override = default;
 
@@ -61,10 +64,20 @@ protected:
     void retryPending();
     void changePending(const QString &mid, const QString &text);
     void removePending(const QString &mid);
+    void acknowledge(const QString &recipient, const QString &mid);
+    void requeue(const QString &recipient);   // veza je pukla: nepotvrđeno se šalje ponovo
+    void requeueAll();
     virtual bool writeText(const QString &recipient, const QByteArray &line) = 0;
 
 private:
-    struct Pending { QString recipient, mid; QByteArray line; };
+    struct Pending {
+        QString recipient, mid;
+        QByteArray line;
+        qint64 sentAt = -1;   // -1 = čeka slanje, inače vreme predaje mreži
+        int attempts = 0;     // koliko puta je potvrda izostala
+    };
+    QElapsedTimer m_clock;
+    int m_ackTimeoutMs;
     QList<Pending> m_outbox;
     QTimer m_retry;
     void updatePending();

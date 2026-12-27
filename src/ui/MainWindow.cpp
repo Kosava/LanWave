@@ -39,6 +39,9 @@ namespace bc {
 
 using namespace textfmt;
 
+static constexpr int MAX_WAITING_OFFERS = 5;       // po korisniku
+static constexpr double BUZZ_COOLDOWN_S = 5;
+
 static double nowSecs() { return QDateTime::currentMSecsSinceEpoch() / 1000.0; }
 static QString isoNow() { return QDateTime::currentDateTime().toString(Qt::ISODate); }
 
@@ -60,7 +63,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_s(settings()) {
     const auto blocked = m_s.blockedUsers();
     for (auto it = blocked.begin(); it != blocked.end(); ++it) m_blocked.insert(it.key());
 
-    m_history = std::make_unique<ChatHistoryManager>(QDir::homePath() + "/.lanwave/chat_history.json");
+    m_history = std::make_unique<ChatHistoryManager>(QDir::homePath() + "/.lanwave/chat_history.db");
     m_plugins = std::make_unique<PluginManager>(this);
 
     buildUi();
@@ -153,31 +156,51 @@ void MainWindow::buildUi() {
     connect(m_tabs, &ChatTabWidget::channelClearRequested, this, [this](const QString &n) { m_history->clearChannel(n); });
     connect(m_tabs, &ChatTabWidget::privateClearRequested, this, [this](const QString &n) { m_history->clearPrivate(n); });
     connect(m_tabs, &ChatTabWidget::channelReactionRequested, this, [this](const QString &ch, const QString &id, const QString &e) {
-        if (auto *r = m_tabs->getChannel(ch)) r->toggleReaction(id, e, m_um->myClientId());
+        if (auto *r = m_tabs->getChannel(ch)) {
+            r->toggleReaction(id, e, m_um->myClientId());
+            persistMarks(r, "channel", ch, id);
+        }
         m_network->sendChannelReaction(ch, id, e);
     });
     connect(m_tabs, &ChatTabWidget::privateReactionRequested, this, [this](const QString &cid, const QString &id, const QString &e) {
         if (m_blocked.contains(cid)) return;
-        if (auto *r = m_tabs->getPrivateChat(cid)) r->toggleReaction(id, e, m_um->myClientId());
+        if (auto *r = m_tabs->getPrivateChat(cid)) {
+            r->toggleReaction(id, e, m_um->myClientId());
+            persistMarks(r, "private", cid, id);
+        }
         m_network->sendPrivateReaction(cid, id, e);
     });
     connect(m_tabs, &ChatTabWidget::channelEditRequested, this,
-            [this](const QString &ch, const QString &id, const QString &t) { m_network->sendChannelEdit(ch, id, t); });
+            [this](const QString &ch, const QString &id, const QString &t) {
+        persistEdit("channel", ch, id, m_um->myClientId(), t);
+        m_network->sendChannelEdit(ch, id, t);
+    });
     connect(m_tabs, &ChatTabWidget::privateEditRequested, this, [this](const QString &cid, const QString &id, const QString &t) {
+        persistEdit("private", cid, id, m_um->myClientId(), t);
         if (!m_blocked.contains(cid)) m_network->sendPrivateEdit(cid, id, t);
     });
     connect(m_tabs, &ChatTabWidget::channelDeleteRequested, this,
-            [this](const QString &ch, const QString &id) { m_network->sendChannelDelete(ch, id); });
+            [this](const QString &ch, const QString &id) {
+        persistDelete("channel", ch, id, m_um->myClientId());
+        m_network->sendChannelDelete(ch, id);
+    });
     connect(m_tabs, &ChatTabWidget::privateDeleteRequested, this, [this](const QString &cid, const QString &id) {
+        persistDelete("private", cid, id, m_um->myClientId());
         if (!m_blocked.contains(cid)) m_network->sendPrivateDelete(cid, id);
     });
     connect(m_tabs, &ChatTabWidget::channelPinRequested, this, [this](const QString &ch, const QString &id, bool p) {
-        if (auto *r = m_tabs->getChannel(ch)) r->togglePin(id, p);
+        if (auto *r = m_tabs->getChannel(ch)) {
+            r->togglePin(id, p);
+            persistMarks(r, "channel", ch, id);
+        }
         m_network->sendChannelPin(ch, id, p);
     });
     connect(m_tabs, &ChatTabWidget::privatePinRequested, this, [this](const QString &cid, const QString &id, bool p) {
         if (m_blocked.contains(cid)) return;
-        if (auto *r = m_tabs->getPrivateChat(cid)) r->togglePin(id, p);
+        if (auto *r = m_tabs->getPrivateChat(cid)) {
+            r->togglePin(id, p);
+            persistMarks(r, "private", cid, id);
+        }
         m_network->sendPrivatePin(cid, id, p);
     });
     connect(m_tabs, &ChatTabWidget::channelTypingRequested, this, [this](const QString &ch) { m_network->sendChannelTyping(ch); });
@@ -435,10 +458,10 @@ void MainWindow::onChannelMessageSubmitted(const QString &channel, const QString
     if (!room) return;
     if (text.startsWith("/me ")) {
         room->appendAction(m_s.nickname(), text.mid(4), QDateTime(), id, myId);
-        persistChannelEntry(channel, m_s.nickname(), text.mid(4), true, "action");
+        persistEntry("channel", channel, channel, id, myId, m_s.nickname(), text.mid(4), true, "action");
     } else {
         room->appendMessage(m_s.nickname(), text, true, false, QDateTime(), id, myId);
-        persistChannelEntry(channel, m_s.nickname(), text, true);
+        persistEntry("channel", channel, channel, id, myId, m_s.nickname(), text, true);
     }
 }
 
@@ -447,13 +470,13 @@ void MainWindow::onChatMessageReceived(const QString &channel, const QString &se
     if (m_ignored.contains(senderId) || m_blocked.contains(senderId)) return;
     const QString author = displayNameFor(senderId);
     ChatRoomWidget *room = getOrCreateChannel(channel);
-    if (room->hasMessage(messageId)) return;
+    if (alreadyReceived(room, "channel", channel, messageId, senderId, channel)) return;
     if (text.startsWith("/me ")) {
         room->appendAction(author, text.mid(4), QDateTime(), messageId, senderId);
-        persistChannelEntry(channel, author, text.mid(4), false, "action");
+        persistEntry("channel", channel, channel, messageId, senderId, author, text.mid(4), false, "action");
     } else {
         room->appendMessage(author, text, false, false, QDateTime(), messageId, senderId);
-        persistChannelEntry(channel, author, text, false);
+        persistEntry("channel", channel, channel, messageId, senderId, author, text, false);
     }
     if (!messageId.isEmpty()) {
         m_network->sendReceipt(senderId, channel, messageId, false);
@@ -519,10 +542,10 @@ void MainWindow::onPrivateMessageSubmitted(const QString &targetId, const QStrin
     const QString display = displayNameFor(targetId);
     if (text.startsWith("/me ")) {
         room->appendAction(m_s.nickname(), text.mid(4), QDateTime(), id, myId);
-        persistPrivateEntry(targetId, display, m_s.nickname(), text.mid(4), true, "action");
+        persistEntry("private", targetId, display, id, myId, m_s.nickname(), text.mid(4), true, "action");
     } else {
         room->appendMessage(m_s.nickname(), text, true, false, QDateTime(), id, myId);
-        persistPrivateEntry(targetId, display, m_s.nickname(), text, true);
+        persistEntry("private", targetId, display, id, myId, m_s.nickname(), text, true);
     }
 }
 
@@ -530,13 +553,13 @@ void MainWindow::onPrivateMessageReceived(const QString &senderId, const QString
     if (m_ignored.contains(senderId) || m_blocked.contains(senderId)) return;
     const QString display = displayNameFor(senderId);
     ChatRoomWidget *room = getOrCreatePrivateRoom(senderId, display, false);
-    if (room->hasMessage(messageId)) return;
+    if (alreadyReceived(room, "private", senderId, messageId, senderId, QString())) return;
     if (text.startsWith("/me ")) {
         room->appendAction(display, text.mid(4), QDateTime(), messageId, senderId);
-        persistPrivateEntry(senderId, display, display, text.mid(4), false, "action");
+        persistEntry("private", senderId, display, messageId, senderId, display, text.mid(4), false, "action");
     } else {
         room->appendMessage(display, text, false, false, QDateTime(), messageId, senderId);
-        persistPrivateEntry(senderId, display, display, text, false);
+        persistEntry("private", senderId, display, messageId, senderId, display, text, false);
     }
     if (!messageId.isEmpty()) {
         m_network->sendReceipt(senderId, QString(), messageId, false);
@@ -548,24 +571,34 @@ void MainWindow::onPrivateMessageReceived(const QString &senderId, const QString
     notifyMessage(senderId, QStringLiteral("Privatna poruka od %1").arg(display), text);
 }
 
+static QString scopeOf(const QString &channel) { return channel.isEmpty() ? QStringLiteral("private") : QStringLiteral("channel"); }
+
 void MainWindow::onReactionReceived(const QString &senderId, const QString &channel, const QString &messageId, const QString &emoji) {
     if (m_ignored.contains(senderId) || m_blocked.contains(senderId)) return;
-    if (auto *r = roomFor(channel, senderId)) r->toggleReaction(messageId, emoji, senderId);
+    if (auto *r = roomFor(channel, senderId)) {
+        r->toggleReaction(messageId, emoji, senderId);
+        persistMarks(r, scopeOf(channel), channel.isEmpty() ? senderId : channel, messageId);
+    }
 }
 
 void MainWindow::onPinReceived(const QString &senderId, const QString &channel, const QString &messageId, bool pinned) {
     if (m_ignored.contains(senderId) || m_blocked.contains(senderId)) return;
-    if (auto *r = roomFor(channel, senderId)) r->togglePin(messageId, pinned);
+    if (auto *r = roomFor(channel, senderId)) {
+        r->togglePin(messageId, pinned);
+        persistMarks(r, scopeOf(channel), channel.isEmpty() ? senderId : channel, messageId);
+    }
 }
 
 void MainWindow::onEditReceived(const QString &senderId, const QString &channel, const QString &messageId, const QString &text) {
-    if (m_ignored.contains(senderId) || m_blocked.contains(senderId)) return;
+    if (senderId.isEmpty() || m_ignored.contains(senderId) || m_blocked.contains(senderId)) return;
     if (auto *r = roomFor(channel, senderId)) r->editMessage(messageId, text, senderId);
+    persistEdit(scopeOf(channel), channel.isEmpty() ? senderId : channel, messageId, senderId, text);
 }
 
 void MainWindow::onDeleteReceived(const QString &senderId, const QString &channel, const QString &messageId) {
-    if (m_ignored.contains(senderId) || m_blocked.contains(senderId)) return;
+    if (senderId.isEmpty() || m_ignored.contains(senderId) || m_blocked.contains(senderId)) return;
     if (auto *r = roomFor(channel, senderId)) r->deleteMessage(messageId, senderId);
+    persistDelete(scopeOf(channel), channel.isEmpty() ? senderId : channel, messageId, senderId);
 }
 
 void MainWindow::onTypingReceived(const QString &senderId, const QString &channel) {
@@ -606,29 +639,46 @@ void MainWindow::renderHistoryEntry(ChatRoomWidget *room, const QJsonObject &e) 
     const bool isSelf = e.value("is_self").toBool();
     QDateTime ts;
     if (!e.value("timestamp").toString().isEmpty()) ts = QDateTime::fromString(e.value("timestamp").toString(), Qt::ISODate);
-    if (kind == "action") room->appendAction(author, text, ts);
-    else if (kind == "image") room->appendImageMessage(author, e.value("path").toString(), text, isSelf, ts);
-    else if (kind == "voice") room->appendVoiceMessage(author, e.value("path").toString(), e.value("duration_ms").toInt(), isSelf, ts);
-    else room->appendMessage(author, text, isSelf, false, ts);
+    const QString mid = e.value("mid").toString(), sender = e.value("sender").toString();
+    QString id;
+    if (kind == "action") id = room->appendAction(author, text, ts, mid, sender);
+    else if (kind == "image") id = room->appendImageMessage(author, e.value("path").toString(), text, isSelf, ts, mid, sender);
+    else if (kind == "voice") id = room->appendVoiceMessage(author, e.value("path").toString(), e.value("duration_ms").toInt(), isSelf, ts, mid, sender);
+    else id = room->appendMessage(author, text, isSelf, false, ts, mid, sender);
+    room->restoreState(id, e);
 }
 
-void MainWindow::persistChannelEntry(const QString &channel, const QString &author, const QString &text, bool isSelf,
-                                     const QString &kind, const QString &path, const QJsonObject &extra) {
+void MainWindow::persistEntry(const QString &scope, const QString &key, const QString &displayName, const QString &id,
+                              const QString &senderId, const QString &author, const QString &text, bool isSelf,
+                              const QString &kind, const QString &path, const QJsonObject &extra) {
     if (!m_s.saveChatHistory()) return;
-    QJsonObject e{{"author", author}, {"text", text}, {"is_self", isSelf}, {"kind", kind}, {"timestamp", isoNow()}};
+    QJsonObject e{{"author", author}, {"text", text}, {"is_self", isSelf}, {"kind", kind}, {"timestamp", isoNow()},
+                  {"mid", id}, {"sender", senderId}};
     if (!path.isNull()) e["path"] = path;
     for (auto it = extra.begin(); it != extra.end(); ++it) e[it.key()] = it.value();
-    m_history->appendChannelMessage(channel, e);
+    m_history->append(scope, key, displayName, e);
 }
 
-void MainWindow::persistPrivateEntry(const QString &clientId, const QString &displayName, const QString &author,
-                                     const QString &text, bool isSelf, const QString &kind, const QString &path,
-                                     const QJsonObject &extra) {
-    if (!m_s.saveChatHistory()) return;
-    QJsonObject e{{"author", author}, {"text", text}, {"is_self", isSelf}, {"kind", kind}, {"timestamp", isoNow()}};
-    if (!path.isNull()) e["path"] = path;
-    for (auto it = extra.begin(); it != extra.end(); ++it) e[it.key()] = it.value();
-    m_history->appendPrivateMessage(clientId, displayName, e);
+void MainWindow::persistEdit(const QString &scope, const QString &key, const QString &id, const QString &sender, const QString &text) {
+    m_history->patch(scope, key, id, {{"text", text}, {"edited", true}}, sender);
+}
+
+void MainWindow::persistDelete(const QString &scope, const QString &key, const QString &id, const QString &sender) {
+    m_history->patch(scope, key, id, {{"text", ""}, {"deleted", true}, {"path", QJsonValue::Null},
+                                      {"pinned", QJsonValue::Null}, {"reactions", QJsonValue::Null}}, sender);
+}
+
+void MainWindow::persistMarks(ChatRoomWidget *room, const QString &scope, const QString &key, const QString &id) {
+    if (!room->hasMessage(id)) return;
+    m_history->patch(scope, key, id, {{"pinned", room->registry().value(id).pinned}, {"reactions", room->reactionsToJson(id)}});
+}
+
+// Poruka se šalje ponovo dok ne stigne potvrda. Duplikat se ne prikazuje, ali se autoru potvrđuje.
+bool MainWindow::alreadyReceived(ChatRoomWidget *room, const QString &scope, const QString &key, const QString &id,
+                                 const QString &sender, const QString &channel) {
+    if (!room->hasMessage(id) && !m_history->contains(scope, key, id)) return false;
+    if (!room->hasMessage(id) || room->registry().value(id).senderId == sender) m_network->sendReceipt(sender, channel, id, false);
+    return true;
 }
 
 void MainWindow::clearAllChatHistory() {
@@ -848,6 +898,8 @@ void MainWindow::sendBuzz(const QString &clientId) {
 
 void MainWindow::onBuzzReceived(const QString &senderId) {
     if (m_ignored.contains(senderId) || m_blocked.contains(senderId)) return;
+    if (nowSecs() - m_lastBuzz.value(senderId) < BUZZ_COOLDOWN_S) return;
+    m_lastBuzz.insert(senderId, nowSecs());
     const QString name = displayNameFor(senderId);
     m_sound.playBuzz();
     statusBar()->showMessage(QStringLiteral("🔔 Buzz od %1!").arg(name), 4000);
@@ -1116,12 +1168,18 @@ void MainWindow::offerImage(const QString &target, bool isPrivate, const QString
                                                   {"channel", channelKey.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(channelKey)}});
     }
     if (room) room->appendImageMessage(m_s.nickname(), path, filename, true, QDateTime(), messageId, m_s.clientId());
-    if (!channelKey.isEmpty()) persistChannelEntry(channelKey, m_s.nickname(), filename, true, "image", path);
-    else persistPrivateEntry(target, displayNameFor(target), m_s.nickname(), filename, true, "image", path);
+    if (!channelKey.isEmpty()) persistEntry("channel", channelKey, channelKey, messageId, m_s.clientId(), m_s.nickname(), filename, true, "image", path);
+    else persistEntry("private", target, displayNameFor(target), messageId, m_s.clientId(), m_s.nickname(), filename, true, "image", path);
     statusBar()->showMessage(QStringLiteral("Ponuda za sliku '%1' poslata.").arg(filename), 4000);
 }
 
-void MainWindow::onVoiceMessageReady(const QString &target, const QString &path, int durationMs) {
+void MainWindow::onVoiceMessageReady(const QString &target, const QString &recorded, int durationMs) {
+    QString path = recorded;
+    if (m_s.saveChatHistory()) {   // privremeni folder se briše, a istorija treba da ostane
+        const QDir dir(QDir::homePath() + "/.lanwave/sent_voice");
+        const QString kept = dir.filePath(newUuid() + ".wav");
+        if (dir.mkpath(".") && QFile::rename(recorded, kept)) path = kept;
+    }
     const bool isPrivate = m_um->getPeer(target) || m_tabs->getPrivateChat(target);
     if (isPrivate && m_blocked.contains(target)) {
         statusBar()->showMessage("Ne možeš slati glasovne poruke blokiranom korisniku.", 4000);
@@ -1151,8 +1209,8 @@ void MainWindow::onVoiceMessageReady(const QString &target, const QString &path,
     }
     if (room) room->appendVoiceMessage(m_s.nickname(), path, durationMs, true, QDateTime(), messageId, m_s.clientId());
     const QJsonObject extra{{"duration_ms", durationMs}};
-    if (!channelKey.isEmpty()) persistChannelEntry(channelKey, m_s.nickname(), "", true, "voice", path, extra);
-    else persistPrivateEntry(target, displayNameFor(target), m_s.nickname(), "", true, "voice", path, extra);
+    if (!channelKey.isEmpty()) persistEntry("channel", channelKey, channelKey, messageId, m_s.clientId(), m_s.nickname(), "", true, "voice", path, extra);
+    else persistEntry("private", target, displayNameFor(target), messageId, m_s.clientId(), m_s.nickname(), "", true, "voice", path, extra);
     statusBar()->showMessage("Glasovna poruka poslata.", 4000);
 }
 
@@ -1197,21 +1255,59 @@ void MainWindow::onFileOfferReceived(const QString &senderId, const QJsonObject 
         return;
     }
 
-    const double kb = info.value("size").toDouble() / 1024.0;
-    QMessageBox ask(QMessageBox::Question, "Ponuda fajla",
-        QStringLiteral("%1 ti nudi fajl: %2 (%3 KB)\nPrihvatiti?")
-            .arg(displayNameFor(senderId), info.value("filename").toString(), QString::number(kb, 'f', 1)),
-        QMessageBox::Yes | QMessageBox::No, this);
-    ask.setTextFormat(Qt::PlainText);   // nadimak i ime fajla su tuđi tekst
-    const bool accepted = ask.exec() == QMessageBox::Yes;
-    PendingOffer o;
-    o.senderId = senderId;
-    o.filename = info.value("filename").toString();
-    if (accepted) {
-        m_pendingOffers.insert(tid, o);
-        m_recv->expect(tid, declared);
+    int fromSender = 0;
+    for (const auto &q : std::as_const(m_offerQueue)) {
+        if (q.second.value("transfer_id").toString() == tid) return;
+        fromSender += q.first == senderId;
     }
-    if (accepted && relay) m_recv->connectViaRelay(rh, rp, tid);
+    if (fromSender >= MAX_WAITING_OFFERS) {
+        m_network->respondFileOffer(senderId, tid, false, m_recvPort);
+        return;
+    }
+    m_offerQueue.append({senderId, info});
+    showNextOffer();
+}
+
+// Ponude se prikazuju jedna po jedna i ne blokiraju ostatak programa.
+void MainWindow::showNextOffer() {
+    if (m_offerBox || m_offerQueue.isEmpty()) return;
+    const auto [sender, info] = m_offerQueue.first();
+    m_offerBox = new QMessageBox(QMessageBox::Question, "Ponuda fajla",
+        QStringLiteral("%1 ti nudi fajl: %2 (%3 KB)\nPrihvatiti?")
+            .arg(displayNameFor(sender), info.value("filename").toString(),
+                 QString::number(info.value("size").toDouble() / 1024.0, 'f', 1)),
+        QMessageBox::Yes | QMessageBox::No, this);
+    m_offerBox->setTextFormat(Qt::PlainText);   // nadimak i ime fajla su tuđi tekst
+    auto *rejectAll = m_offerBox->addButton("Odbij sve", QMessageBox::DestructiveRole);
+    m_offerBox->setDefaultButton(QMessageBox::No);
+    m_offerBox->setModal(false);
+    m_offerBox->setAttribute(Qt::WA_DeleteOnClose);
+    connect(m_offerBox, &QMessageBox::finished, this, [this, box = m_offerBox, rejectAll] {
+        const bool accepted = box->clickedButton() == box->button(QMessageBox::Yes);
+        const bool all = box->clickedButton() == rejectAll;
+        m_offerBox = nullptr;
+        do {
+            const auto [from, offer] = m_offerQueue.takeFirst();
+            answerFileOffer(from, offer, accepted);
+        } while (all && !m_offerQueue.isEmpty());
+        QTimer::singleShot(0, this, &MainWindow::showNextOffer);
+    });
+    m_offerBox->show();
+}
+
+void MainWindow::answerFileOffer(const QString &senderId, const QJsonObject &info, bool accepted) {
+    const QString tid = info.value("transfer_id").toString();
+    accepted = accepted && !m_blocked.contains(senderId);
+    if (accepted) {
+        PendingOffer o;
+        o.senderId = senderId;
+        o.filename = info.value("filename").toString();
+        m_pendingOffers.insert(tid, o);
+        m_recv->expect(tid, qint64(info.value("size").toDouble(-1)));
+        QString host;
+        int port = 0;
+        if (relayTarget(&host, &port)) m_recv->connectViaRelay(host, port, tid);
+    }
     m_network->respondFileOffer(senderId, tid, accepted, m_recvPort);
     m_plugins->dispatchFileOffer(senderId, info);
 }
@@ -1300,7 +1396,7 @@ void MainWindow::onFileTransferFinished(const QString &tid, const QString &saved
         if (m_blocked.contains(o.senderId) || m_ignored.contains(o.senderId)) return;
         ChatRoomWidget *room = !o.channel.isEmpty() ? getOrCreateChannel(o.channel)
                                                     : getOrCreatePrivateRoom(o.senderId, display, false);
-        if (room && room->hasMessage(o.messageId)) return;
+        if (room && (room->hasMessage(o.messageId) || m_history->contains(scopeOf(o.channel), o.channel.isEmpty() ? o.senderId : o.channel, o.messageId))) return;
         if (o.isImage) {
             const QString filename = o.filename.isEmpty() ? QFileInfo(savedPath).fileName() : o.filename;
             if (room) {
@@ -1309,8 +1405,8 @@ void MainWindow::onFileTransferFinished(const QString &tid, const QString &saved
                 if (!isFocusedOnRoom(room)) m_sound.playMessage();
                 notifyMessage(o.senderId, QStringLiteral("%1 je poslao/la sliku").arg(display), filename);
             }
-            if (!o.channel.isEmpty()) persistChannelEntry(o.channel, display, filename, false, "image", savedPath);
-            else persistPrivateEntry(o.senderId, display, display, filename, false, "image", savedPath);
+            if (!o.channel.isEmpty()) persistEntry("channel", o.channel, o.channel, o.messageId, o.senderId, display, filename, false, "image", savedPath);
+            else persistEntry("private", o.senderId, display, o.messageId, o.senderId, display, filename, false, "image", savedPath);
         } else {
             if (room) {
                 room->appendVoiceMessage(display, savedPath, o.durationMs, false, QDateTime(), o.messageId, o.senderId);
@@ -1319,8 +1415,8 @@ void MainWindow::onFileTransferFinished(const QString &tid, const QString &saved
                 notifyMessage(o.senderId, QStringLiteral("%1 je poslao/la glasovnu poruku").arg(display), formatDurationMs(o.durationMs));
             }
             const QJsonObject extra{{"duration_ms", o.durationMs}};
-            if (!o.channel.isEmpty()) persistChannelEntry(o.channel, display, "", false, "voice", savedPath, extra);
-            else persistPrivateEntry(o.senderId, display, display, "", false, "voice", savedPath, extra);
+            if (!o.channel.isEmpty()) persistEntry("channel", o.channel, o.channel, o.messageId, o.senderId, display, "", false, "voice", savedPath, extra);
+            else persistEntry("private", o.senderId, display, o.messageId, o.senderId, display, "", false, "voice", savedPath, extra);
         }
         if (room && !o.messageId.isEmpty()) {
             m_network->sendReceipt(o.senderId, o.channel, o.messageId, false);
@@ -1413,7 +1509,8 @@ QString MainWindow::renderChatExportTxt(const QString &label, const QJsonArray &
         const QString ts = exportTimestamp(e.value("timestamp").toString());
         const QString author = e.value("author").toString("?");
         const QString kind = e.value("kind").toString("message");
-        if (kind == "action") lines << QStringLiteral("[%1] * %2 %3").arg(ts, author, e.value("text").toString());
+        if (e.value("deleted").toBool()) lines << QStringLiteral("[%1] %2: [obrisana poruka]").arg(ts, author);
+        else if (kind == "action") lines << QStringLiteral("[%1] * %2 %3").arg(ts, author, e.value("text").toString());
         else if (kind == "image") lines << QStringLiteral("[%1] %2: 🖼️ [slika: %3]").arg(ts, author, e.value("text").toString());
         else if (kind == "voice") lines << QStringLiteral("[%1] %2: 🎤 [glasovna poruka]").arg(ts, author);
         else lines << QStringLiteral("[%1] %2: %3").arg(ts, author, e.value("text").toString());
@@ -1430,7 +1527,9 @@ QString MainWindow::renderChatExportHtml(const QString &label, const QJsonArray 
         const QString author = htmlEscape(e.value("author").toString("?"));
         const QString kind = e.value("kind").toString("message");
         const QString nameColor = e.value("is_self").toBool() ? "#3f6fb0" : "#c0392b";
-        if (kind == "action") {
+        if (e.value("deleted").toBool()) {
+            rows << QStringLiteral("<div style=\"padding:3px 0; color:#8a95a5;\">[%1] <b>%2:</b> <i>[obrisana poruka]</i></div>").arg(ts, author);
+        } else if (kind == "action") {
             rows << QStringLiteral("<div style=\"color:#8a6d3b; font-style:italic; padding:3px 0;\"><span style=\"color:#8a95a5;\">[%1]</span> * %2 %3</div>")
                         .arg(ts, author, processLine(e.value("text").toString()));
         } else if (kind == "image") {
@@ -1455,7 +1554,8 @@ QString MainWindow::renderChatExportHtml(const QString &label, const QJsonArray 
 bool MainWindow::exportCurrentChatTo(const QString &path, const QString &fmt) {
     QString scope, key, label;
     if (!m_tabs->currentRoomInfo(&scope, &key, &label)) return false;
-    const QJsonArray entries = scope == "channel" ? m_history->channelMessages(key) : m_history->privateMessages(key);
+    const QJsonArray entries = scope == "channel" ? m_history->channelMessages(key, ChatHistoryManager::ALL)
+                                                 : m_history->privateMessages(key, ChatHistoryManager::ALL);
     const QString content = fmt == "html" ? renderChatExportHtml(label, entries) : renderChatExportTxt(label, entries);
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {

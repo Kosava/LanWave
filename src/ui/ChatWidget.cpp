@@ -917,6 +917,28 @@ void ChatRoomWidget::applyReceipt(const QString &sender, const QString &id, bool
     renderMessageBlock(id, false);
 }
 
+QJsonArray ChatRoomWidget::reactionsToJson(const QString &id) const {
+    QJsonArray out;
+    for (const auto &r : m_registry.value(id).reactions)
+        out.append(QJsonObject{{"emoji", r.first}, {"users", QJsonArray::fromStringList(r.second.values())}});
+    return out;
+}
+
+void ChatRoomWidget::restoreState(const QString &id, const QJsonObject &entry) {
+    auto it = m_registry.find(id);
+    if (it == m_registry.end()) return;
+    it->edited = entry.value("edited").toBool();
+    it->deleted = entry.value("deleted").toBool();
+    it->reactions.clear();
+    for (const auto &v : entry.value("reactions").toArray()) {
+        QSet<QString> users;
+        for (const auto &u : v.toObject().value("users").toArray()) users.insert(u.toString());
+        it->reactions.append({v.toObject().value("emoji").toString(), users});
+    }
+    if (entry.value("pinned").toBool() && !it->deleted) togglePin(id, true);
+    else if (it->edited || it->deleted || !it->reactions.isEmpty()) renderMessageBlock(id, false);
+}
+
 void ChatRoomWidget::trackRead(const QString &id) {
     if (id.isEmpty()) return;
     m_awaitingRead.insert(id);
