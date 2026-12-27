@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="sr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LanWave probni poziv</title>
+<style>
+body{font:18px system-ui,sans-serif;margin:0;padding:24px;background:#141a24;color:#e8edf5;text-align:center}
+button{font-size:22px;padding:18px 32px;border:0;border-radius:14px;background:#2f6fed;color:#fff;margin:24px 0}
+button.end{background:#c93a3a}#info{white-space:pre-line;color:#a9b6c8;font-size:16px}
+</style></head><body>
+<h2>LanWave probni poziv</h2>
+<p id="state">Računar te čeka.</p>
+<button id="go">Pozovi računar</button>
+<p id="info"></p><audio id="out" autoplay playsinline></audio>
+<script>
+const $=id=>document.getElementById(id),base=location.pathname.replace(/\/$/,'');
+let pc,mic,timer,wake;
+const state=t=>$('state').textContent=t;
+function end(t){clearInterval(timer);if(pc)pc.close();pc=null;if(mic)mic.getTracks().forEach(x=>x.stop());
+  if(wake)wake.release().catch(()=>{});wake=null;$('go').textContent='Pozovi računar';$('go').className='';state(t||'Poziv je završen.')}
+async function start(){
+  if(pc){end();return}
+  try{
+    if(!navigator.mediaDevices)throw Error('Stranica mora da se otvori preko https adrese.');
+    state('Tražim mikrofon…');
+    mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    state('Povezujem…');
+    const r=await fetch(base+'/offer',{method:'POST'});if(!r.ok)throw Error(await r.text());
+    pc=new RTCPeerConnection();
+    $('go').textContent='Prekini';$('go').className='end';
+    pc.ontrack=e=>{$('out').srcObject=e.streams[0]||new MediaStream([e.track]);$('out').play().catch(()=>{})};
+    pc.onconnectionstatechange=()=>{if(!pc)return;const s=pc.connectionState;
+      if(s==='connected')state('Veza je uspostavljena. Pričaj!');
+      if(s==='disconnected')state('Veza je slaba, čekam…');
+      if(s==='failed')end('Veza je pukla.')};
+    let ch;pc.ondatachannel=e=>{ch=e.channel};
+    await pc.setRemoteDescription(await r.json());
+    pc.addTrack(mic.getAudioTracks()[0],mic);
+    await pc.setLocalDescription(await pc.createAnswer());
+    if(pc.iceGatheringState!=='complete')await new Promise(ok=>{const t=setTimeout(ok,3000);
+      pc.onicegatheringstatechange=()=>{if(pc&&pc.iceGatheringState==='complete'){clearTimeout(t);ok()}}});
+    const a=await fetch(base+'/answer',{method:'POST',body:JSON.stringify(pc.localDescription)});
+    if(!a.ok)throw Error(await a.text());
+    if(navigator.wakeLock)navigator.wakeLock.request('screen').then(w=>wake=w).catch(()=>{});
+    timer=setInterval(async()=>{if(!pc)return;const o={};
+      (await pc.getStats()).forEach(s=>{
+        if(s.type==='candidate-pair'&&s.nominated&&s.currentRoundTripTime!==undefined)o.rtt=Math.round(s.currentRoundTripTime*1000);
+        if(s.type==='inbound-rtp'&&s.kind==='audio'){o.received=s.packetsReceived;o.lost=s.packetsLost;o.jitter=Math.round(s.jitter*1000);
+          o.concealed=s.concealedSamples;o.total=s.totalSamplesReceived;
+          if(s.jitterBufferEmittedCount)o.buffer=Math.round(1000*s.jitterBufferDelay/s.jitterBufferEmittedCount)}});
+      $('info').textContent=`Kašnjenje mreže: ${o.rtt??'?'} ms\nIzgubljeno paketa: ${o.lost??0} od ${(o.received??0)+(o.lost??0)}`;
+      if(ch&&ch.readyState==='open')ch.send(JSON.stringify(o))},1000);
+  }catch(e){end(e.name==='NotAllowedError'?'Mikrofon nije dozvoljen.':'Greška: '+e.message)}
+}
+$('go').onclick=start;if(location.search==='?auto')start();
+</script></body></html>
