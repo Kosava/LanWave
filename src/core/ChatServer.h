@@ -18,6 +18,7 @@ public:
     int start(int portHint);
     void stop();
     int port() const { return m_server->serverPort(); }
+    qint64 bufferedBytes() const;      // za testove
 
 private:
     struct Pending {
@@ -45,6 +46,7 @@ public:
     void stop();
     int port() const { return m_port; }
     int fileRelayPort() const { return m_fileRelayPort; }
+    FileRelay *relay() const { return m_relay; }
     int clientCount() const;
     void setMaxMessagesPerWindow(int n) { m_maxPerWindow = n; }
     void setTimeouts(int silentMs, int loginMs, int checkEveryMs);
@@ -72,7 +74,7 @@ private:
     void handleHello(Handle *h, const QJsonObject &msg);
     void reject(Handle *h, const QString &reason);
     void dropSilentClients();
-    void relay(const QJsonObject &msg, Handle *exclude);
+    void broadcast(const QJsonObject &msg, Handle *exclude);
     void sendTo(Handle *h, const QJsonObject &msg);
     void onDisconnected(Handle *h);
 

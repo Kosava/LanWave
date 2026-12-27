@@ -341,8 +341,9 @@ private slots:
         tx.write(toLine({{"role", "send"}, {"transfer_id", "s"}}));
         const QByteArray body(48 * 1024 * 1024, 'z');
         tx.write(body);
-        QTest::qWait(700);
-        QVERIFY2(tx.bytesToWrite() > 16 * 1024 * 1024, qPrintable(QString::number(tx.bytesToWrite())));
+        qint64 most = 0;   // koliko relej drži u memoriji (Windows ceo fajl primi u bafer pošiljaoca)
+        for (int i = 0; i < 60; ++i) { QTest::qWait(10); most = qMax(most, srv.relay()->bufferedBytes()); }
+        QVERIFY2(most > 0 && most <= 5 * 1024 * 1024, qPrintable(QString::number(most)));
         rx.setReadBufferSize(0);
         QByteArray got;
         connect(&rx, &QTcpSocket::readyRead, &rx, [&] { got += rx.readAll(); });

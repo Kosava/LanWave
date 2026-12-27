@@ -41,6 +41,12 @@ void FileRelay::stop() {
     m_pendingId.clear();
 }
 
+qint64 FileRelay::bufferedBytes() const {
+    qint64 n = 0;
+    for (const auto *s : findChildren<QTcpSocket *>()) n += s->bytesToWrite() + s->bytesAvailable();
+    return n;
+}
+
 void FileRelay::onNewConnection() {
     while (m_server->hasPendingConnections()) {
         QTcpSocket *s = m_server->nextPendingConnection();
@@ -286,7 +292,7 @@ void ChatServer::handleHello(Handle *h, const QJsonObject &msg) {
     }
     QJsonObject hello = h->info;
     hello.insert("type", MSG_HELLO);
-    relay(hello, h);
+    broadcast(hello, h);
 }
 
 void ChatServer::handleMessage(Handle *h, QJsonObject msg) {
@@ -324,11 +330,11 @@ void ChatServer::handleMessage(Handle *h, QJsonObject msg) {
         return;
     }
     if (type == MSG_PRIVATE) return;   // privatna poruka bez primaoca ne sme svima
-    relay(msg, h);
+    broadcast(msg, h);
     if (type == MSG_CHAT) sendTo(h, {{"type", MSG_ACK}, {"message_id", msg.value("message_id")}});
 }
 
-void ChatServer::relay(const QJsonObject &msg, Handle *exclude) {
+void ChatServer::broadcast(const QJsonObject &msg, Handle *exclude) {
     for (Handle *c : std::as_const(m_clients))
         if (c != exclude && !c->clientId.isEmpty()) sendTo(c, msg);
 }
@@ -339,7 +345,7 @@ void ChatServer::onDisconnected(Handle *h) {
     if (!m_clients.contains(h)) return;
     m_clients.removeAll(h);
     if (!h->clientId.isEmpty()) {
-        relay({{"type", MSG_BYE}, {"id", h->clientId}}, h);
+        broadcast({{"type", MSG_BYE}, {"id", h->clientId}}, h);
         emit clientDisconnected(h->clientId);
         emit logMessage(QStringLiteral("Diskonekcija: %1").arg(h->info.value("nickname").toString(h->clientId)));
     }
