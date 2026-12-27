@@ -16,7 +16,8 @@ static constexpr int MaxBoardText = 4000;
 static constexpr qint64 RateWindowMs = 10000;
 
 // Prosleđuje samo onoliko koliko druga strana stiže da primi; ostatak čeka kod pošiljaoca.
-static void pump(QTcpSocket *src, QTcpSocket *dst) {
+static void pump(QAbstractSocket *src, QAbstractSocket *dst) {
+    if (!src->isOpen()) return;
     if (dst->state() != QAbstractSocket::ConnectedState) { src->readAll(); return; }
     while (src->bytesAvailable() > 0 && dst->bytesToWrite() < RelayBuffer) dst->write(src->read(65536));
 }
@@ -106,12 +107,12 @@ void FileRelay::onPreambleRead(QTcpSocket *s) {
 
 void FileRelay::wirePair(QTcpSocket *a, QTcpSocket *b) {
     const auto direction = [](QTcpSocket *src, QTcpSocket *dst) {
-        QPointer<QTcpSocket> from(src), to(dst);
+        QPointer<QAbstractSocket> from(src), to(dst);   // „disconnected” stiže i iz destruktora
         connect(src, &QTcpSocket::readyRead, dst, [from, to] { if (from && to) pump(from, to); });
         connect(dst, &QTcpSocket::bytesWritten, src, [from, to] { if (from && to) pump(from, to); });
         connect(src, &QTcpSocket::disconnected, dst, [from, to] {
             if (!to || to->state() != QAbstractSocket::ConnectedState) return;
-            if (from) to->write(from->readAll());   // najviše RelayBuffer
+            if (from && from->isOpen()) to->write(from->readAll());   // najviše RelayBuffer
             to->disconnectFromHost();
         });
     };

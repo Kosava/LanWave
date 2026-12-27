@@ -34,6 +34,9 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure -R "test_core|test_network"
+      - name: Show failed tests
+        if: failure()
+        run: Get-Content build/tests/*.txt -Encoding utf8 | Select-String -Pattern "^PASS" -NotMatch
       - name: Build installer
         working-directory: build
         run: cpack -G NSIS

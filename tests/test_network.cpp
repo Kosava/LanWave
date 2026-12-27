@@ -352,6 +352,24 @@ private slots:
         QTRY_COMPARE(rx.state(), QAbstractSocket::UnconnectedState);
     }
 
+    void server_stops_during_transfer() {
+        QTcpSocket rx, tx;
+        {
+            const int port = freePort();
+            ChatServer srv(port);
+            QVERIFY(srv.start());
+            for (auto *s : {&rx, &tx}) {
+                s->connectToHost("127.0.0.1", srv.fileRelayPort());
+                QVERIFY(s->waitForConnected(2000));
+            }
+            rx.write(toLine({{"role", "recv"}, {"transfer_id", "u"}}));
+            tx.write(toLine({{"role", "send"}, {"transfer_id", "u"}}) + "abc");
+            QTRY_COMPARE(rx.bytesAvailable(), 3);
+        }   // server nestaje dok je prenos otvoren
+        QTRY_COMPARE(rx.state(), QAbstractSocket::UnconnectedState);
+        QTRY_COMPARE(tx.state(), QAbstractSocket::UnconnectedState);
+    }
+
     void client_leaves_unresponsive_server() {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost, 0));

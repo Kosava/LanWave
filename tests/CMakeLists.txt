@@ -3,7 +3,11 @@ find_package(Qt6 REQUIRED COMPONENTS Test)
 function(lanwave_add_test name)
     add_executable(${name} ${name}.cpp)
     target_link_libraries(${name} PRIVATE lanwave_lib Qt6::Test)
-    add_test(NAME ${name} COMMAND ${name})
+    if(WIN32)   # na Windows-u QtTest ispis ne stiže do ctest-a
+        add_test(NAME ${name} COMMAND ${name} -o ${name}.txt,txt)
+    else()
+        add_test(NAME ${name} COMMAND ${name})
+    endif()
     set_tests_properties(${name} PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 120)

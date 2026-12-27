@@ -177,7 +177,9 @@ private slots:
         QTemporaryDir d;
         const QString path = d.filePath("h.db");
         { ChatHistoryManager h(path); h.appendChannelMessage("k", {{"text", "stara"}}); }
+#ifndef Q_OS_WIN   // tamo podatke štite prava korisničkog foldera
         QCOMPARE(QFile::permissions(path) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+#endif
         QFile f(path);
         QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
         const QByteArray damaged(8192, 'x');
