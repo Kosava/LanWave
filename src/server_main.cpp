@@ -62,9 +62,10 @@ int main(int argc, char *argv[]) {
         return 0;
     }
     if (args.isSet("remove")) {
+        if (!server.access().allows(args.value("remove"))) { say("Uređaj nije na spisku."); return 1; }
         const bool removed = server.access().remove(args.value("remove"));
         say(removed ? "Uređaj je uklonjen, a pozivnica poništena. Za nove korisnike napravi novu sa --invite."
-                    : "Uređaj nije na spisku.");
+                    : "Spisak nije sačuvan. Uređaj NIJE uklonjen, pokušaj ponovo.");
         return removed ? 0 : 1;
     }
     if (args.isSet("invite")) return invite();

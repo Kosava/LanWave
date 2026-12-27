@@ -265,11 +265,12 @@ void ChatServer::setTimeouts(int silentMs, int loginMs, int checkEveryMs) {
 
 void ChatServer::dropSilentClients() {
     QSet<QString> allowed;
-    for (const auto &d : m_access.devices()) allowed.insert(d.first);
+    bool known = false;
+    for (const auto &d : m_access.devices(&known)) allowed.insert(d.first);
     const auto clients = m_clients;   // abort() menja m_clients
     for (Handle *h : clients) {
         if (h->lastReceived.elapsed() > (h->loggedIn ? m_silentMs : m_loginMs)) h->sock->abort();
-        else if (h->loggedIn && !h->closing && !allowed.contains(h->clientId))
+        else if (known && h->loggedIn && !h->closing && !allowed.contains(h->clientId))
             reject(h, QStringLiteral("Administrator je uklonio ovaj uređaj."));
     }
 }

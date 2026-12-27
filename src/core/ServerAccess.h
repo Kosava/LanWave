@@ -26,7 +26,8 @@ public:
     bool allows(const QString &deviceId) const;
     bool admit(const QString &deviceId, const QString &secret, const QString &nickname);
     bool remove(const QString &deviceId);   // poništava i pozivnicu
-    QList<QPair<QString, QString>> devices() const;   // ID, nadimak
+    // ID i nadimak. *ok je false ako spisak trenutno ne može da se pročita.
+    QList<QPair<QString, QString>> devices(bool *ok = nullptr) const;
 
 private:
     QString m_path;

@@ -311,6 +311,7 @@ private slots:
         QFile f(d.filePath("access.json"));
         QVERIFY(f.open(QIODevice::ReadOnly));
         QVERIFY(!f.readAll().contains(secret.toUtf8()));   // čuva se samo heš
+        f.close();
         const QString newer = access.createInvite();
         QVERIFY(!access.admit(eva, secret, "Eva"));
         QVERIFY(access.remove(ana) && !access.allows(ana));

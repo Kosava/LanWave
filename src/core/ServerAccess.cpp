@@ -36,13 +36,23 @@ ServerAddress ServerAddress::parse(const QString &link) {
     return a.isValid() && !a.secret.isEmpty() ? a : ServerAddress();
 }
 
-static QJsonObject read(const QString &path) { return loadJson(path, JsonRoot::Object).object(); }
+// I čitanje ide pod istom bravom: Windows ne dozvoljava zamenu fajla koji neko drugi drži otvoren.
+static QJsonObject read(const QString &path, bool *ok = nullptr) {
+    if (ok) *ok = true;
+    if (!QFileInfo::exists(path)) return {};
+    QLockFile lock(path + ".lock");
+    if (!lock.tryLock(3000)) {
+        if (ok) *ok = false;
+        return {};
+    }
+    return loadJson(path, JsonRoot::Object).object();
+}
 
 template <typename F> static bool change(const QString &path, F f) {
     QDir().mkpath(QFileInfo(path).absolutePath());
     QLockFile lock(path + ".lock");
     if (!lock.tryLock(3000)) return false;
-    QJsonObject o = read(path);
+    QJsonObject o = loadJson(path, JsonRoot::Object).object();
     return f(o) && saveJson(path, QJsonDocument(o));
 }
 
@@ -81,9 +91,9 @@ bool ServerAccess::remove(const QString &id) {
     });
 }
 
-QList<QPair<QString, QString>> ServerAccess::devices() const {
+QList<QPair<QString, QString>> ServerAccess::devices(bool *ok) const {
     QList<QPair<QString, QString>> out;
-    const QJsonObject d = read(m_path).value("devices").toObject();
+    const QJsonObject d = read(m_path, ok).value("devices").toObject();
     for (auto it = d.begin(); it != d.end(); ++it) out.append({it.key(), it.value().toString()});
     return out;
 }
