@@ -64,4 +64,4 @@ jobs:
           java-version: 21
       - name: Build and check
         working-directory: android
-        run: ./gradlew --console=plain assembleRelease lintDebug
+        run: ./gradlew --console=plain assembleRelease testDebugUnitTest lintDebug

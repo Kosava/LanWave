@@ -30,7 +30,7 @@ class LanService : Service() {
     private lateinit var awake: PowerManager.WakeLock
     private val onWifi = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { awake.acquire(); core.network.refresh() }
-        override fun onLost(network: Network) { awake.release() }
+        override fun onLost(network: Network) { awake.release(); core.network.refresh() }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

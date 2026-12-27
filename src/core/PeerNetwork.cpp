@@ -80,12 +80,12 @@ void PeerNetwork::linkEncrypted(QSslSocket *s) {
     readLink(s);
 }
 
+// Posle prekida mreže stara, mrtva veza može još da postoji uz novu: važi ona sa koje je poslednje nešto stiglo.
 PeerNetwork::Link *PeerNetwork::linkTo(const QString &peerId) const {
     Link *found = nullptr;
     for (Link *l : m_links) {
         if (l->peerId != peerId) continue;
-        if (l->ready) return l;
-        found = l;
+        if (!found || (l->ready && (!found->ready || l->lastReceived.elapsed() < found->lastReceived.elapsed()))) found = l;
     }
     return found;
 }

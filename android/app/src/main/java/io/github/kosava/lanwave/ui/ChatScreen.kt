@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kosava.lanwave.Core
 import io.github.kosava.lanwave.R
+import io.github.kosava.lanwave.VoicePlayer
+import io.github.kosava.lanwave.data.Kind
 import io.github.kosava.lanwave.data.MAIN_CHANNEL
 import io.github.kosava.lanwave.data.Message
 import io.github.kosava.lanwave.data.Room
@@ -84,11 +86,15 @@ fun ChatScreen(core: Core, room: Room, onBack: () -> Unit, onInfo: (String) -> U
     val messages by produceState(emptyList<Message>(), room, version, limit) { value = withContext(Dispatchers.IO) { core.store.recent(room, limit) } }
     var draft by rememberSaveable(room) { mutableStateOf("") }
     var editing by remember(room) { mutableStateOf<Message?>(null) }
+    var recording by remember(room) { mutableStateOf<Recording?>(null) }
+    var viewing by remember(room) { mutableStateOf<Message?>(null) }
+    val record = rememberRecorder(core) { recording = it }
     val list = rememberLazyListState()
     val call = rememberCaller(core)
     val person = if (room.isPrivate) people[room.target] else null
 
-    DisposableEffect(room) { core.setVisibleRoom(room); onDispose { core.setVisibleRoom(null) } }
+    DisposableEffect(room) { core.setVisibleRoom(room); onDispose { core.setVisibleRoom(null); VoicePlayer.stop() } }
+    viewing?.let { ImageViewer(core, it) { viewing = null } }
     val newest = messages.lastOrNull()?.id
     LaunchedEffect(newest) { if (list.firstVisibleItemIndex <= 2 || messages.lastOrNull()?.mine == true) list.animateScrollToItem(0) }
 
@@ -119,8 +125,8 @@ fun ChatScreen(core: Core, room: Room, onBack: () -> Unit, onInfo: (String) -> U
                     Column(Modifier.fillMaxWidth()) {
                         if (previous == null || at(previous.time).toLocalDate() != at(m.time).toLocalDate()) Notice(day.format(at(m.time)))
                         if (m.system) Notice(m.text)
-                        else Bubble(m, core.me.id, showAuthor = !room.isPrivate && !m.mine && previous?.sender != m.sender,
-                            onReact = { core.react(m, it) }, onEdit = { editing = m; draft = m.text }, onDelete = { core.deleteText(m) })
+                        else Bubble(core, m, showAuthor = !room.isPrivate && !m.mine && previous?.sender != m.sender,
+                            onReact = { core.react(m, it) }, onEdit = { editing = m; draft = m.text }, onDelete = { core.deleteText(m) }, onView = { viewing = m })
                     }
                 }
                 if (messages.size >= limit) item { Box(Modifier.fillMaxWidth(), Alignment.Center) { TextButton({ limit += PAGE }) { Text("Prikaži starije") } } }
@@ -132,13 +138,18 @@ fun ChatScreen(core: Core, room: Room, onBack: () -> Unit, onInfo: (String) -> U
                 }
             }
             var lastTyping by remember { mutableLongStateOf(0L) }
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
+            val active = recording
+            if (active != null) RecordingBar(core, room, active) { recording = null }
+            else Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
+                val media = editing == null && (person == null || (!person.blocked && (person.canFiles || !person.online)))
+                AttachButton(core, room, media)
                 OutlinedTextField(draft, {
                     draft = it
                     val now = System.currentTimeMillis()
                     if (it.isNotBlank() && now - lastTyping > 2500) { lastTyping = now; core.typing(room) }
                 }, Modifier.weight(1f), placeholder = { Text("Poruka") }, maxLines = 5, shape = RoundedCornerShape(24.dp))
-                SymbolButton(R.drawable.ic_send, "Pošalji", draft.isNotBlank()) {
+                if (draft.isBlank() && editing == null) SymbolButton(R.drawable.ic_mic, "Snimi glasovnu poruku", media, record)
+                else SymbolButton(R.drawable.ic_send, "Pošalji", draft.isNotBlank()) {
                     editing?.let { core.editText(it, draft) } ?: core.sendText(room, draft)
                     editing = null
                     draft = ""
@@ -154,7 +165,8 @@ private fun Notice(text: String) = Text(text, Modifier.fillMaxWidth().padding(24
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(m: Message, me: String, showAuthor: Boolean, onReact: (String) -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun Bubble(core: Core, m: Message, showAuthor: Boolean, onReact: (String) -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, onView: () -> Unit) {
+    val me = core.me.id
     var menu by remember { mutableStateOf(false) }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -165,10 +177,11 @@ private fun Bubble(m: Message, me: String, showAuthor: Boolean, onReact: (String
                 color = colors.primary, fontWeight = FontWeight.SemiBold)
             Column(
                 Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(16.dp)).background(if (m.mine) colors.primaryContainer else colors.surfaceContainerHigh)
-                    .combinedClickable(enabled = !m.deleted, onLongClick = { menu = true }, onClickLabel = null) {}.padding(12.dp, 7.dp),
+                    .combinedClickable(enabled = !m.deleted, onLongClick = { menu = true }, onClickLabel = null) { if (m.kind == Kind.IMAGE) onView() }.padding(12.dp, 7.dp),
             ) {
                 val content = if (m.mine) colors.onPrimaryContainer else colors.onSurface
-                Text(if (m.deleted) "Poruka je obrisana" else m.text, color = content, fontStyle = if (m.deleted) FontStyle.Italic else null)
+                if (m.kind != Kind.TEXT && !m.deleted) MediaContent(core, m, content)
+                else Text(if (m.deleted) "Poruka je obrisana" else m.text, color = content, fontStyle = if (m.deleted) FontStyle.Italic else null)
                 Text(listOfNotNull(if (m.edited) "izmenjeno" else null, clock.format(at(m.time)), if (m.mine && !m.deleted) mark(m) else null).joinToString("  "),
                     Modifier.align(Alignment.End), style = MaterialTheme.typography.labelSmall, color = content.copy(alpha = 0.75f))
             }
@@ -178,9 +191,9 @@ private fun Bubble(m: Message, me: String, showAuthor: Boolean, onReact: (String
             }
             DropdownMenu(menu, { menu = false }) {
                 Row { for (e in quickReactions) TextButton({ onReact(e); menu = false }, contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) { Text(e, style = MaterialTheme.typography.titleLarge) } }
-                DropdownMenuItem({ Text("Kopiraj") }, { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("poruka", m.text))) }; menu = false })
+                if (m.kind == Kind.TEXT) DropdownMenuItem({ Text("Kopiraj") }, { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("poruka", m.text))) }; menu = false })
                 if (m.mine) {
-                    DropdownMenuItem({ Text("Izmeni") }, { onEdit(); menu = false })
+                    if (m.kind == Kind.TEXT) DropdownMenuItem({ Text("Izmeni") }, { onEdit(); menu = false })
                     DropdownMenuItem({ Text("Obriši za sve") }, { onDelete(); menu = false })
                 }
             }

@@ -61,7 +61,7 @@ class Notifier(private val context: Context, private val core: Core) {
     private val lastBuzz = HashMap<String, Long>()
     fun buzz(sender: String) {
         val now = System.currentTimeMillis()
-        if (now - (lastBuzz[sender] ?: 0) < 10_000) return
+        if (now - (lastBuzz[sender] ?: 0L) < 10_000) return
         lastBuzz[sender] = now
         post(sender, BUZZ_ID, builder("messages").setAutoCancel(true).setContentTitle("Buzz!")
             .setContentText("${core.nameOf(sender)} te doziva.").setContentIntent(roomIntent(Room.person(sender))).build())

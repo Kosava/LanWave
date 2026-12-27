@@ -17,8 +17,8 @@ android {
         applicationId = "io.github.kosava.lanwave"
         minSdk = 29          // TLS 1.3 i ALPN su deo sistema od Androida 10
         targetSdk = 36
-        versionCode = 1
-        versionName = "2.1.0"
+        versionCode = 2
+        versionName = "2.1.1"
         // Telefoni su ARM; za emulator: -Pabi=x86_64
         ndk { abiFilters += (findProperty("abi") as String? ?: "arm64-v8a,armeabi-v7a").split(",") }
     }

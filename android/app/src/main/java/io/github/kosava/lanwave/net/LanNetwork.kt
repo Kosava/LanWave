@@ -33,12 +33,14 @@ class LanNetwork(private val me: Identity, private val loop: ScheduledExecutorSe
         fun peerUp(id: String, hello: JSONObject)
         fun peerDown(id: String)
         fun peerMessage(id: String, message: JSONObject)
+        fun fileStream(secure: Secure)
     }
 
     private class Address(var ip: String, var port: Int, var unanswered: Int = 0)
 
     private val links = mutableListOf<Link>()
     private val introduced = mutableSetOf<String>()
+    private val ports = mutableMapOf<String, Int>()
     private val addresses = LinkedHashMap<String, Address>()
     private val manual = mutableMapOf<Pair<String, Int>, Link>()
     @Volatile private var running = false
@@ -60,8 +62,8 @@ class LanNetwork(private val me: Identity, private val loop: ScheduledExecutorSe
             }
         }
         thread(name = "udp", isDaemon = true) { listen() }
-        loop.scheduleWithFixedDelay({ guarded { beacon(); connectManual() } }, 0, 5, TimeUnit.SECONDS)
-        loop.scheduleWithFixedDelay({ guarded { sendAll(JSONObject().put("type", "heartbeat")) } }, 10, 10, TimeUnit.SECONDS)
+        loop.scheduleWithFixedDelay({ guarded { dropStale(); beacon(); connectManual() } }, 0, 5, TimeUnit.SECONDS)
+        loop.scheduleWithFixedDelay({ guarded { links.forEach { it.send(JSONObject().put("type", "heartbeat")) } } }, 10, 10, TimeUnit.SECONDS)
     }
 
     private fun guarded(block: () -> Unit) { if (running) runCatching(block) }   // izuzetak bi ugasio tajmer
@@ -132,16 +134,28 @@ class LanNetwork(private val me: Identity, private val loop: ScheduledExecutorSe
         }
     }
 
-    fun refresh() = loop.execute { guarded { beacon(); connectManual() } }
+    fun refresh() = loop.execute { guarded { dropStale(); beacon(); connectManual() } }
+
+    /** Veza sa adrese koju telefon više nema (promena Wi-Fi mreže) nikad se neće oporaviti. */
+    private fun dropStale() {
+        val mine = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp }.flatMap { it.inetAddresses.toList() }.map { it.address.toList() }.toSet()
+        links.filter { it.ready && it.localAddress?.address?.toList() !in mine }.forEach { it.close() }
+    }
 
     // --- slanje (samo iz niti loop) ---
-    private fun linkTo(id: String) = links.firstOrNull { it.peerId == id && it.ready }
+    // Posle prekida mreže stara, mrtva veza može još da postoji uz novu: važi ona sa koje je poslednje nešto stiglo.
+    private fun linkTo(id: String) = links.filter { it.peerId == id && it.ready }.maxByOrNull { it.lastHeard }
     fun isOnline(id: String) = id in introduced && linkTo(id) != null
     fun online(): List<String> = introduced.filter { linkTo(it) != null }
     fun send(id: String, message: JSONObject): Boolean = linkTo(id)?.send(message) ?: false
-    fun sendAll(message: JSONObject) = links.filter { it.ready }.distinctBy { it.peerId }.forEach { it.send(message) }
+    fun sendAll(message: JSONObject) = links.filter { it.ready }.map { it.peerId }.distinct().forEach { send(it, message) }
     fun announce() = sendAll(helloWithPort())
     fun addressOf(id: String) = linkTo(id)?.address.orEmpty()
+    /** Gde uređaj prima fajlove; null ako nije povezan. */
+    fun endpoint(id: String): Pair<String, Int>? {
+        val link = linkTo(id) ?: return null
+        return ports[id]?.takeIf { it in 1..65535 }?.let { link.address to it }
+    }
 
     private fun helloWithPort() = events.hello().put("type", "hello").put("port", server?.localPort ?: 0)
 
@@ -154,11 +168,13 @@ class LanNetwork(private val me: Identity, private val loop: ScheduledExecutorSe
         if (id.isNotEmpty() && linkTo(id) == null && introduced.remove(id)) events.peerDown(id)
     }
 
+    override fun onFile(secure: Secure) = events.fileStream(secure)
+
     override fun onMessage(link: Link, message: JSONObject) = loop.execute {
         val id = link.peerId
         when (message.optString("type")) {
             "heartbeat" -> Unit
-            "hello" -> { introduced += id; events.peerUp(id, message) }
+            "hello" -> { introduced += id; ports[id] = message.optInt("port"); events.peerUp(id, message) }
             "ping" -> link.send(JSONObject().put("type", "pong").put("t", message.opt("t")))
             else -> if (id in introduced) runCatching { events.peerMessage(id, message) }   // prvo predstavljanje
         }

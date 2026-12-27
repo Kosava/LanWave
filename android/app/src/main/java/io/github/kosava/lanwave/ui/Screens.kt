@@ -108,7 +108,7 @@ private fun Home(core: Core, open: (Room) -> Unit, settings: () -> Unit) {
     val byRoom = rooms.associateBy { it.room }
     val channels = (listOf(Room.main) + rooms.map { it.room }.filter { !it.isPrivate }).distinct()
     val shown = people.values.filter { !it.blocked && (it.online || Room.person(it.id) in byRoom) }
-        .sortedWith(compareByDescending<Person> { byRoom[Room.person(it.id)]?.last?.time ?: 0 }.thenByDescending { it.online }.thenBy { it.nickname.lowercase() })
+        .sortedWith(compareByDescending<Person> { byRoom[Room.person(it.id)]?.last?.time ?: 0L }.thenByDescending { it.online }.thenBy { it.nickname.lowercase() })
     Scaffold(topBar = {
         TopAppBar({ Text("LanWave") }, actions = {
             SymbolButton(R.drawable.ic_add, "Dodaj adresu") { adding = true }
@@ -143,9 +143,9 @@ private fun RoomRow(title: String, id: String, online: Boolean?, info: RoomInfo?
             val line = when {
                 last == null -> hint
                 last.deleted -> "Poruka je obrisana"
-                last.mine -> "Ti: ${last.text}"
-                last.room.isPrivate || last.system -> last.text
-                else -> "${last.author}: ${last.text}"
+                last.mine -> "Ti: ${last.summary}"
+                last.room.isPrivate || last.system -> last.summary
+                else -> "${last.author}: ${last.summary}"
             }
             Text(line.replace('\n', ' '), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)

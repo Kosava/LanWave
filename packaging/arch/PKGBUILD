@@ -6,7 +6,7 @@
 #   makepkg              # samo izgradi lanwave-<ver>-<arch>.pkg.tar.zst
 
 pkgname=lanwave
-pkgver=2.1.0
+pkgver=2.1.1
 pkgrel=1
 pkgdesc='LAN/network chat for local networks (Qt6, P2P + dedicated server, plugins)'
 arch=('x86_64' 'aarch64')

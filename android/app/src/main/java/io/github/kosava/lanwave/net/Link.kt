@@ -5,14 +5,13 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.security.cert.X509Certificate
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-const val PROTO_CHAT = "lanwave/2"
 const val MAX_LINE = 8 * 1024 * 1024
 
 /** Čita redove ograničene dužine; null na kraju toka. */
@@ -45,11 +44,16 @@ class Link(private val me: Identity, private val expectedId: String?, private va
         fun onUp(link: Link)
         fun onMessage(link: Link, message: JSONObject)
         fun onDown(link: Link)
+        fun onFile(secure: Secure)
     }
 
     @Volatile var peerId: String = expectedId.orEmpty(); private set
     @Volatile var ready = false; private set
     val address: String get() = socket?.inetAddress?.hostAddress.orEmpty()
+
+    /** Kad je poslednje nešto stiglo (System.nanoTime). */
+    @Volatile var lastHeard = 0L; private set
+    val localAddress: InetAddress? get() = socket?.localAddress
 
     @Volatile private var socket: Socket? = null
     @Volatile private var closed = false
@@ -72,29 +76,23 @@ class Link(private val me: Identity, private val expectedId: String?, private va
             val raw = open()
             socket = raw
             if (closed) return@thread
-            raw.tcpNoDelay = true
-            raw.soTimeout = HANDSHAKE_MS
-            val tls = me.ssl.socketFactory.createSocket(raw, raw.inetAddress.hostAddress, raw.port, true) as javax.net.ssl.SSLSocket
+            val secure = if (client) me.secure(raw, true, expectedId, PROTO_CHAT) else me.secure(raw, false, null, PROTO_CHAT, PROTO_FILE)
+            val tls = secure.socket
             socket = tls
-            tls.useClientMode = client
-            if (!client) tls.needClientAuth = true
-            tls.sslParameters = tls.sslParameters.apply {
-                protocols = arrayOf("TLSv1.3")
-                applicationProtocols = arrayOf(PROTO_CHAT)
-                if (!client) needClientAuth = true
+            if (secure.protocol == PROTO_FILE) {   // preuzima je prenos fajlova, u ovoj niti
+                events.onFile(secure)
+                return@thread
             }
-            tls.startHandshake()
-            val id = deviceId(tls.session.peerCertificates[0] as X509Certificate)
-            if (id == me.id || (expectedId != null && id != expectedId)) throw IOException("Neočekivan uređaj")
-            if (tls.applicationProtocol != PROTO_CHAT) throw IOException("Nepoznat protokol")
-            peerId = id
+            peerId = secure.peerId
             tls.soTimeout = SILENCE_MS
+            lastHeard = System.nanoTime()
             ready = true
             events.onUp(this)
             thread(name = "link-out", isDaemon = true) { writeLoop(tls) }
             val reader = LineReader(tls.inputStream)
             while (!closed) {
                 val line = reader.next() ?: break
+                lastHeard = System.nanoTime()
                 val message = try { JSONObject(line) } catch (_: JSONException) { continue }
                 if (message.optString("type") == "bye") break
                 events.onMessage(this, message)
@@ -116,7 +114,6 @@ class Link(private val me: Identity, private val expectedId: String?, private va
     }
 
     private companion object {
-        const val HANDSHAKE_MS = 10_000
         const val SILENCE_MS = 30_000
     }
 }

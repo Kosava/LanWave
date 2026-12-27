@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import io.github.kosava.lanwave.call.Calls
+import io.github.kosava.lanwave.data.Kind
 import io.github.kosava.lanwave.data.MAIN_CHANNEL
 import io.github.kosava.lanwave.data.Message
 import io.github.kosava.lanwave.data.Person
@@ -12,6 +13,7 @@ import io.github.kosava.lanwave.data.SendState
 import io.github.kosava.lanwave.data.Store
 import io.github.kosava.lanwave.net.Identity
 import io.github.kosava.lanwave.net.LanNetwork
+import io.github.kosava.lanwave.net.Secure
 import io.github.kosava.lanwave.net.strings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +59,7 @@ class Core(private val context: Context) : LanNetwork.Events {
     val network = LanNetwork(me, loop, this)
     val notifier = Notifier(context, this)
     val calls = Calls(context, this)
+    val files = Files(context, this)
 
     private val _people = MutableStateFlow(store.people().associateBy { it.id })
     val people: StateFlow<Map<String, Person>> = _people
@@ -95,10 +98,19 @@ class Core(private val context: Context) : LanNetwork.Events {
         if (clean.isEmpty() || clean.length > io.github.kosava.lanwave.data.MAX_TEXT) return@execute
         val id = UUID.randomUUID().toString().replace("-", "")
         store.add(room, id, me.id, settings.nickname.value, clean, mine = true, seen = true)
-        dispatch(room, id, clean)
+        store.find(room, id)?.let(::dispatch)
     }
 
-    private fun dispatch(room: Room, id: String, text: String) {
+    /** Fajl je već u folderu programa; vidi Files.import. */
+    fun sendMedia(room: Room, kind: Kind, path: String, name: String, size: Long, durationMs: Int = 0) = loop.execute {
+        val id = UUID.randomUUID().toString().replace("-", "")
+        store.add(room, id, me.id, settings.nickname.value, name, mine = true, seen = true, kind = kind, path = path, size = size, durationMs = durationMs)
+        store.find(room, id)?.let(::dispatch)
+    }
+
+    private fun dispatch(m: Message) {
+        if (m.kind != Kind.TEXT) { files.offer(m); return }
+        val (room, id, text) = Triple(m.room, m.id, m.text)
         val json = message(if (room.isPrivate) "private" else "chat", room).put("text", text).put("message_id", id)
         val to = if (room.isPrivate) listOf(room.target) else network.online().filter { _people.value[it]?.blocked != true }
         var sent = false
@@ -135,6 +147,7 @@ class Core(private val context: Context) : LanNetwork.Events {
     fun deleteText(m: Message) = loop.execute {
         if (!m.mine) return@execute
         store.delete(m.room, m.id, me.id)
+        files.forget(listOf(m.path))
         flights.keys.removeAll { it.first == m.id }
         toRoom(m.room, message("delete", m.room).put("message_id", m.id))
     }
@@ -143,7 +156,7 @@ class Core(private val context: Context) : LanNetwork.Events {
         toRoom(m.room, message("reaction", m.room).put("message_id", m.id).put("emoji", emoji))
     }
     fun typing(room: Room) = loop.execute { toRoom(room, message("typing", room)) }
-    fun clear(room: Room) = loop.execute { store.clear(room) }
+    fun clear(room: Room) = loop.execute { files.forget(store.paths(room)); store.clear(room) }
     fun setVerified(id: String, on: Boolean) = loop.execute { update(id) { it.copy(verified = on) } }
     fun setBlocked(id: String, on: Boolean) = loop.execute { update(id) { it.copy(blocked = on) } }
 
@@ -155,7 +168,7 @@ class Core(private val context: Context) : LanNetwork.Events {
 
     // ---------------------------------------------------------------- iz mreže (nit loop)
     override fun hello(): JSONObject = JSONObject().put("nickname", settings.nickname.value).put("status", "online")
-        .put("focus_active", foreground).put("device", "phone").put("caps", org.json.JSONArray(listOf("calls")))
+        .put("focus_active", foreground).put("device", "phone").put("caps", org.json.JSONArray(listOf("voice", "files", "calls")))
 
     override fun manualAddresses() = settings.addresses.value.mapNotNull(::parseAddress)
 
@@ -174,15 +187,16 @@ class Core(private val context: Context) : LanNetwork.Events {
         if (twin && old?.nickname != nickname) systemNote(Room.main,
             "Nadimak „$nickname” već koristi drugi uređaj. Pre poverljivog razgovora uporedi kod u podacima o osobi.")
         val person = (old ?: Person(id, nickname)).copy(nickname = nickname, phone = hello.optString("device") == "phone",
-            canCall = "calls" in hello.strings("caps"), online = true, address = network.addressOf(id))
+            canCall = "calls" in hello.strings("caps"), canFiles = "files" in hello.strings("caps"), online = true, address = network.addressOf(id))
         _people.update { it + (id to person) }
         store.save(person)
-        if (old?.online != true) for (m in store.undelivered(id)) dispatch(m.room, m.id, m.text)
+        if (old?.online != true) store.undelivered(id).forEach(::dispatch)
     }
 
     override fun peerDown(id: String) {
         _people.update { all -> all[id]?.let { all + (id to it.copy(online = false)) } ?: all }
         flights.keys.removeAll { it.second == id }
+        files.peerGone(id)
     }
 
     override fun peerMessage(id: String, message: JSONObject) {
@@ -200,16 +214,21 @@ class Core(private val context: Context) : LanNetwork.Events {
                 store.raiseState(room, mid, if (message.optBoolean("read")) SendState.READ else SendState.DELIVERED)
             }
             "edit" -> message.optString("text").takeIf { it.isNotBlank() }?.let { store.edit(room, mid, id, it) }
-            "delete" -> store.delete(room, mid, id)
+            "delete" -> { store.find(room, mid)?.takeIf { it.sender == id }?.let { files.forget(listOf(it.path)) }; store.delete(room, mid, id) }
             "reaction" -> message.optString("emoji").takeIf { it.isNotEmpty() && it.length <= 16 }?.let { store.react(room, mid, id, it) }
             "typing" -> _typing.update { it + ("${room.key}|$id" to System.currentTimeMillis() + 4000) }
             "buzz" -> notifier.buzz(id)
-            "file_offer" -> {
-                val info = message.optJSONObject("file_info") ?: return
-                network.send(id, message("file_reject").put("transfer_id", info.optString("transfer_id")))
-                systemNote(Room.person(id), "${nameOf(id)} šalje fajl „${info.optString("filename").take(80)}”. Telefon još ne može da prima fajlove.")
-            }
+            "file_offer" -> message.optJSONObject("file_info")?.let { files.offered(id, it) }
+            "file_accept", "file_reject" -> files.answered(id, message.optString("transfer_id"), type == "file_accept")
         }
+    }
+
+    override fun fileStream(secure: Secure) = files.receive(secure)
+
+    /** Slika, glas ili ponuda fajla je stigla: isto što i tekst, samo sa sadržajem. */
+    fun mediaArrived(m: Message, receipt: Boolean) {
+        if (receipt) receipt(m.room, m.sender, m.id, read = false)
+        if (foreground && visibleRoom == m.room) seen(m.room) else notifier.message(m.room, m.sender, m.summary)
     }
 
     private fun received(room: Room, sender: String, mid: String, text: String) {
@@ -230,7 +249,7 @@ class Core(private val context: Context) : LanNetwork.Events {
         if (!foreground) return
         val unseen = store.unseen(room)
         if (unseen.isEmpty()) return
-        if (settings.receipts.value) unseen.filter { !it.system }.forEach { receipt(room, it.sender, it.id, read = true) }
+        if (settings.receipts.value) unseen.filter { !it.system && it.kind != Kind.FILE }.forEach { receipt(room, it.sender, it.id, read = true) }
         store.markSeen(room)
     }
 
