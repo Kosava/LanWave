@@ -67,6 +67,7 @@ void UserListWidget::refreshPeer(const QString &clientId) {
     if (!peer->hostname.isEmpty()) label += QStringLiteral("  (%1)").arg(peer->hostname);
     label += QStringLiteral("\n%1").arg(trStatus(peer->status));
     if (peer->latencyMs >= 0) label += QStringLiteral("  [%1 ms]").arg(peer->latencyMs);
+    if (isVerifiedFn(clientId)) label += "  ✓ provereno";
     if (isBlockedFn(clientId)) label += "  🚫";
     else if (isIgnoredFn(clientId)) label += "  🔇";
     item->setText(label);

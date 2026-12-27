@@ -35,11 +35,11 @@ if(WIN32)
     set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
     set(CPACK_NSIS_MUI_FINISHPAGE_RUN "lanwave.exe")
 
-    # Windows Firewall: dozvoli dolazni saobraćaj (P2P otkrivanje UDP 53000, TCP 53001/53002,
+    # Windows Firewall: dozvoli dolazni saobraćaj (P2P otkrivanje UDP 53000, TCP 53001,
     # server 53010/53011) samo na privatnim mrežama; uklanja se pri deinstalaciji.
     # Bez navodnika u komandama: CPack ih pri generisanju project.nsi pokvari.
     set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS
-        "ExecWait 'netsh advfirewall firewall add rule name=LanWave-UDP dir=in action=allow protocol=UDP localport=53000 profile=private'\n    ExecWait 'netsh advfirewall firewall add rule name=LanWave-TCP dir=in action=allow protocol=TCP localport=53001-53002,53010-53011 profile=private'")
+        "ExecWait 'netsh advfirewall firewall add rule name=LanWave-UDP dir=in action=allow protocol=UDP localport=53000 profile=private'\n    ExecWait 'netsh advfirewall firewall add rule name=LanWave-TCP dir=in action=allow protocol=TCP localport=53001,53010-53011 profile=private'")
     set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS
         "ExecWait 'netsh advfirewall firewall delete rule name=LanWave-UDP'\n    ExecWait 'netsh advfirewall firewall delete rule name=LanWave-TCP'")
 else()

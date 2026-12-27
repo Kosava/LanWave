@@ -2,6 +2,7 @@
 #include "Icons.h"
 #include "../core/I18n.h"
 
+#include <QCheckBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -37,6 +38,7 @@ UserInfoDialog::UserInfoDialog(const QString &displayName, const QVariantMap &in
     layout->addWidget(tabs, 1);
     tabs->addTab(buildProfileTab(info), "Profil");
     tabs->addTab(buildSystemTab(info), "Sistemske informacije");
+    if (info.contains("verify_code")) tabs->addTab(buildVerifyTab(info), "Provera osobe");
     auto *row = new QHBoxLayout;
     row->addStretch(1);
     auto *ok = new QPushButton("OK");
@@ -44,6 +46,29 @@ UserInfoDialog::UserInfoDialog(const QString &displayName, const QVariantMap &in
     connect(ok, &QPushButton::clicked, this, &QDialog::accept);
     row->addWidget(ok);
     layout->addLayout(row);
+}
+
+QWidget *UserInfoDialog::buildVerifyTab(const QVariantMap &info) {
+    auto *w = new QWidget;
+    auto *layout = new QVBoxLayout(w);
+    auto *intro = new QLabel("Uporedi ovaj kod sa korisnikom, uživo ili telefonom. Ako je kod isti na oba uređaja, "
+                             "sigurno razgovaraš sa tim uređajem.");
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    const QStringList groups = info.value("verify_code").toString().split(' ');
+    QStringList lines;
+    for (int i = 0; i < groups.size(); i += 4) lines << groups.mid(i, 4).join("  ");
+    auto *code = plainValue(lines.join('\n'));
+    code->setObjectName("verifyCode");
+    code->setAlignment(Qt::AlignCenter);
+    code->setStyleSheet("font-family: monospace; font-size: 18pt;");   // tema inače pregazi QFont
+    layout->addWidget(code, 1);
+    auto *check = new QCheckBox("Kod je isti. Označi kao provereno.");
+    check->setObjectName("verifyCheck");
+    check->setChecked(info.value("verified").toBool());
+    connect(check, &QCheckBox::toggled, this, &UserInfoDialog::verifiedChanged);
+    layout->addWidget(check);
+    return w;
 }
 
 QWidget *UserInfoDialog::buildSystemTab(const QVariantMap &info) {

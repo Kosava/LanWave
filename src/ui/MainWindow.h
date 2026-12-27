@@ -18,6 +18,9 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QComboBox>
+#include "../core/Identity.h"
+#include "../core/KnownPeers.h"
+
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QStatusBar>
@@ -51,7 +54,7 @@ public:
     ChatHistoryManager *chatHistory() const { return m_history.get(); }
     PluginManager *pluginManager() const { return m_plugins.get(); }
     GlobalHotkey *globalHotkey() const { return m_hotkey; }
-    FileReceiveServer *fileReceiveServer() const { return m_recv; }
+    FileReceiver *fileReceiveServer() const { return m_recv; }
     QComboBox *statusCombo() const { return m_statusCombo; }
     CustomTitleBar *titleBar() const { return m_titleBar; }
     QSystemTrayIcon *trayIcon() const { return m_tray; }
@@ -152,6 +155,7 @@ private:
     void onPongReceived(const QString &clientId, int latencyMs);
     void onBuzzReceived(const QString &senderId);
     void onUserJoined(const QString &clientId);
+    void checkNickname(const QString &clientId);
     void onUserLeft(const QString &clientId);
     const Peer *findPeerByName(const QString &name) const;
 
@@ -166,11 +170,10 @@ private:
     void onImageSendRequested(const QString &targetOrChannel);
     void onVoiceMessageReady(const QString &targetOrChannel, const QString &path, int durationMs);
     void onFileOfferReceived(const QString &senderId, const QJsonObject &info);
-    void onFileResponseReceived(const QString &senderId, const QString &transferId, bool accepted, int filePort);
+    void onFileResponseReceived(const QString &senderId, const QString &transferId, bool accepted);
     void onFileTransferStarted(const QString &transferId, const QString &filename, qint64 size);
     void onFileTransferProgress(const QString &transferId, qint64 received, qint64 total);
     void onFileTransferFinished(const QString &transferId, const QString &savedPath);
-    bool relayTarget(QString *host, int *port) const;
     QString zipFolderForSend(const QString &folder);
     void cleanupEphemeral(const QString &path);
     void cleanupStaleVoiceTempDirs(int maxAgeDays = 7);
@@ -192,11 +195,12 @@ private:
     Settings &m_s;
     ThemeManager m_themes;
     QString m_currentStatus;
+    Identity m_identity;
+    std::unique_ptr<KnownPeers> m_known;
     std::unique_ptr<UserManager> m_um;
     INetwork *m_network = nullptr;
     ChatServer *m_dedicated = nullptr;
-    FileReceiveServer *m_recv = nullptr;
-    int m_recvPort = 0;
+    FileReceiver *m_recv = nullptr;
     QHash<QString, FileSendTask *> m_activeSends;
     QHash<QString, PendingOffer> m_pendingOffers;
     QList<QPair<QString, QJsonObject>> m_offerQueue;   // ponude fajlova koje čekaju odgovor

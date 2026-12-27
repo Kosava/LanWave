@@ -13,6 +13,7 @@
 #include "../core/ZipWriter.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QBuffer>
 #include <QCloseEvent>
 #include <QDateTime>
@@ -54,11 +55,16 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_s(settings()) {
     resize(1100, 700);
     setWindowFlags(windowFlags() | Qt::FramelessWindowHint);
 
-    m_um = std::make_unique<UserManager>(m_s.clientId());
+    const QString home = QDir::homePath() + "/.lanwave/";
+    m_identity = Identity::load(home + "identity.pem");
+    m_known = std::make_unique<KnownPeers>(home + "known_devices.json");
+    m_um = std::make_unique<UserManager>(m_identity.id());
     m_network = createNetworkBackend();
     m_network->avatarB64 = loadAvatarB64();
+    m_network->shareSystemInfo = m_s.shareSystemInfo();
+    m_network->status = m_currentStatus;
 
-    m_recv = new FileReceiveServer(m_s.downloadDir(), this);
+    m_recv = new FileReceiver(m_s.downloadDir(), this);
     cleanupStaleVoiceTempDirs();
     const auto blocked = m_s.blockedUsers();
     for (auto it = blocked.begin(); it != blocked.end(); ++it) m_blocked.insert(it.key());
@@ -72,7 +78,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_s(settings()) {
     m_plugins->discoverAndLoad();
 
     m_network->start();
-    m_recvPort = m_recv->start();
 
     setupTray();
     setupAutoAway();
@@ -98,14 +103,15 @@ void MainWindow::applyGlobalHotkey() { m_hotkey->start(m_s.toggleHotkey()); }
 
 INetwork *MainWindow::createNetworkBackend() {
     if (m_s.useCentralServer())
-        return new ServerClientNetwork(m_um.get(), m_s.clientId(), m_s.nickname(), m_s.serverHost(), m_s.serverPort(), this);
+        return new ServerClientNetwork(m_um.get(), m_identity, m_s.nickname(),
+                                       {m_s.serverHost(), m_s.serverId(), m_s.serverInvite(), m_s.serverPort()}, this);
     QString broadcast;
     const QString ip = m_s.networkInterfaceIp();
     if (!ip.isEmpty()) {
         NetIface f;
         if (findInterfaceByIp(ip, &f)) broadcast = f.broadcast;
     }
-    return new P2PNetwork(m_um.get(), m_s.clientId(), m_s.nickname(), broadcast, this);
+    return new P2PNetwork(m_um.get(), m_identity, m_s.nickname(), broadcast, this);
 }
 
 QString MainWindow::loadAvatarB64() const {
@@ -124,7 +130,8 @@ QString MainWindow::loadAvatarB64() const {
 
 QString MainWindow::displayNameFor(const QString &clientId) const {
     const Peer *p = m_um->getPeer(clientId);
-    return p ? p->nickname : clientId;
+    if (p) return p->nickname;
+    return clientId.size() > 16 ? clientId.left(8) + "…" : clientId;
 }
 
 // ======================================================================= UI
@@ -221,6 +228,7 @@ void MainWindow::buildUi() {
     connect(m_userList, &UserListWidget::toggleIgnoreRequested, this, &MainWindow::toggleIgnoreUser);
     connect(m_userList, &UserListWidget::toggleBlockRequested, this, &MainWindow::toggleBlockUser);
     m_userList->isIgnoredFn = [this](const QString &id) { return m_ignored.contains(id); };
+    m_userList->isVerifiedFn = [this](const QString &id) { return m_known->isVerified(id); };
     m_userList->isBlockedFn = [this](const QString &id) { return m_blocked.contains(id); };
 
     auto *panel = new QWidget;
@@ -417,6 +425,10 @@ void MainWindow::wireNetworkSignals() {
     connect(n, &INetwork::buzzReceived, this, &MainWindow::onBuzzReceived);
     connect(n, &INetwork::fileOfferReceived, this, &MainWindow::onFileOfferReceived);
     connect(n, &INetwork::fileResponseReceived, this, &MainWindow::onFileResponseReceived);
+    connect(n, &INetwork::fileStreamReceived, m_recv, &FileReceiver::accept);
+    connect(n, &INetwork::connectionStateChanged, this, [this](bool connected) {
+        if (connected && !m_s.serverInvite().isEmpty()) m_s.setServerKey(m_s.serverId(), QString());   // više nije potrebna
+    });
     connect(n, &INetwork::boardPostReceived, this, [this](const QJsonObject &p) { m_board->addPost(p); });
     connect(n, &INetwork::boardSyncReceived, this, [this](const QJsonArray &a) { m_board->syncPosts(a); });
     auto *waiting = new QLabel;
@@ -430,15 +442,16 @@ void MainWindow::wireNetworkSignals() {
     connect(n, &INetwork::networkError, this, [this](const QString &m) { statusBar()->showMessage(m, 5000); });
 
     connect(m_um.get(), &UserManager::userJoined, this, &MainWindow::onUserJoined);
+    connect(m_um.get(), &UserManager::userUpdated, this, &MainWindow::checkNickname);
     connect(m_um.get(), &UserManager::userLeft, this, &MainWindow::onUserLeft);
 
-    connect(m_recv, &FileReceiveServer::transferStarted, this, &MainWindow::onFileTransferStarted);
-    connect(m_recv, &FileReceiveServer::progress, this, &MainWindow::onFileTransferProgress);
-    connect(m_recv, &FileReceiveServer::transferFailed, this, [this](const QString &tid, const QString &msg) {
+    connect(m_recv, &FileReceiver::transferStarted, this, &MainWindow::onFileTransferStarted);
+    connect(m_recv, &FileReceiver::progress, this, &MainWindow::onFileTransferProgress);
+    connect(m_recv, &FileReceiver::transferFailed, this, [this](const QString &tid, const QString &msg) {
         m_pendingOffers.remove(tid);
         statusBar()->showMessage(QStringLiteral("Prijem fajla nije uspeo: %1").arg(msg), 8000);
     });
-    connect(m_recv, &FileReceiveServer::finished, this, &MainWindow::onFileTransferFinished);
+    connect(m_recv, &FileReceiver::finished, this, &MainWindow::onFileTransferFinished);
 }
 
 // ======================================================================= messages
@@ -851,8 +864,13 @@ void MainWindow::showUserInfo(const QString &clientId) {
                      {"latency_ms", p->latencyMs}, {"window_active", p->windowActive}, {"os_info", p->osInfo},
                      {"cpu_info", p->cpuInfo}, {"ram_mb", p->ramMb}, {"avatar_b64", p->avatarB64},
                      {"ignored", m_ignored.contains(clientId)}, {"blocked", m_blocked.contains(clientId)},
-                     {"app_version", APP_VERSION}, {"is_self", false}};
+                     {"is_self", false}, {"verified", m_known->isVerified(clientId)},
+                     {"verify_code", verificationCode(m_identity.id(), clientId)}};
     UserInfoDialog dlg(p->nickname, info, this);
+    connect(&dlg, &UserInfoDialog::verifiedChanged, this, [this, clientId](bool on) {
+        m_known->setVerified(clientId, on);
+        m_userList->refreshPeer(clientId);
+    });
     dlg.exec();
 }
 
@@ -908,8 +926,19 @@ void MainWindow::onBuzzReceived(const QString &senderId) {
 
 void MainWindow::onUserJoined(const QString &clientId) {
     m_tabs->mainRoom()->appendMessage("Sistem", QStringLiteral("%1 se pridružio mreži.").arg(displayNameFor(clientId)), false, true);
+    checkNickname(clientId);
     m_plugins->dispatchUserJoined(clientId);
     m_network->syncBoardTo(clientId, m_board->posts());
+}
+
+// Isti nadimak na drugom uređaju: nov telefon ili pokušaj lažnog predstavljanja.
+void MainWindow::checkNickname(const QString &clientId) {
+    const Peer *p = m_um->getPeer(clientId);
+    if (!p || !m_known->remember(clientId, p->nickname)) return;
+    const QString text = QStringLiteral("Nadimak „%1” već koristi drugi uređaj. Pre poverljivog razgovora uporedi kod: "
+                                        "desni klik na korisnika → podaci o korisniku → Provera osobe.").arg(p->nickname);
+    m_tabs->mainRoom()->appendMessage("Sistem", text, false, true);
+    showNotification("Proveri korisnika", text);
 }
 
 void MainWindow::onUserLeft(const QString &clientId) { m_plugins->dispatchUserLeft(clientId); }
@@ -956,14 +985,6 @@ void MainWindow::restoreFromAutoAway() {
 }
 
 // ======================================================================= file transfer
-bool MainWindow::relayTarget(QString *host, int *port) const {
-    const int p = m_network->fileRelayPort();
-    if (p <= 0) return false;
-    *host = m_network->fileRelayHost();   // server na koji smo povezani, ne onaj iz podešavanja
-    *port = p;
-    return true;
-}
-
 QString MainWindow::zipFolderForSend(const QString &folder) {
     auto *dir = new QTemporaryDir(QDir::tempPath() + "/lanwave_XXXXXX");
     dir->setAutoRemove(false);
@@ -1167,9 +1188,9 @@ void MainWindow::offerImage(const QString &target, bool isPrivate, const QString
                                                   {"is_image", true}, {"message_id", messageId},
                                                   {"channel", channelKey.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(channelKey)}});
     }
-    if (room) room->appendImageMessage(m_s.nickname(), path, filename, true, QDateTime(), messageId, m_s.clientId());
-    if (!channelKey.isEmpty()) persistEntry("channel", channelKey, channelKey, messageId, m_s.clientId(), m_s.nickname(), filename, true, "image", path);
-    else persistEntry("private", target, displayNameFor(target), messageId, m_s.clientId(), m_s.nickname(), filename, true, "image", path);
+    if (room) room->appendImageMessage(m_s.nickname(), path, filename, true, QDateTime(), messageId, m_identity.id());
+    if (!channelKey.isEmpty()) persistEntry("channel", channelKey, channelKey, messageId, m_identity.id(), m_s.nickname(), filename, true, "image", path);
+    else persistEntry("private", target, displayNameFor(target), messageId, m_identity.id(), m_s.nickname(), filename, true, "image", path);
     statusBar()->showMessage(QStringLiteral("Ponuda za sliku '%1' poslata.").arg(filename), 4000);
 }
 
@@ -1207,10 +1228,10 @@ void MainWindow::onVoiceMessageReady(const QString &target, const QString &recor
                                                   {"is_voice", true}, {"duration_ms", durationMs}, {"message_id", messageId},
                                                   {"channel", channelKey.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(channelKey)}});
     }
-    if (room) room->appendVoiceMessage(m_s.nickname(), path, durationMs, true, QDateTime(), messageId, m_s.clientId());
+    if (room) room->appendVoiceMessage(m_s.nickname(), path, durationMs, true, QDateTime(), messageId, m_identity.id());
     const QJsonObject extra{{"duration_ms", durationMs}};
-    if (!channelKey.isEmpty()) persistEntry("channel", channelKey, channelKey, messageId, m_s.clientId(), m_s.nickname(), "", true, "voice", path, extra);
-    else persistEntry("private", target, displayNameFor(target), messageId, m_s.clientId(), m_s.nickname(), "", true, "voice", path, extra);
+    if (!channelKey.isEmpty()) persistEntry("channel", channelKey, channelKey, messageId, m_identity.id(), m_s.nickname(), "", true, "voice", path, extra);
+    else persistEntry("private", target, displayNameFor(target), messageId, m_identity.id(), m_s.nickname(), "", true, "voice", path, extra);
     statusBar()->showMessage("Glasovna poruka poslata.", 4000);
 }
 
@@ -1218,21 +1239,18 @@ void MainWindow::onFileOfferReceived(const QString &senderId, const QJsonObject 
     const QString tid = info.value("transfer_id").toString();
     const bool isImage = info.value("is_image").toBool();
     const bool isVoice = info.value("is_voice").toBool();
-    QString rh; int rp = 0;
-    const bool relay = relayTarget(&rh, &rp);
-
     const qint64 declared = qint64(info.value("size").toDouble(-1));
     if (tid.isEmpty() || declared < 0 || m_pendingOffers.contains(tid)) return;
 
     if (m_blocked.contains(senderId) || m_ignored.contains(senderId)) {
-        m_network->respondFileOffer(senderId, tid, false, m_recvPort);
+        m_network->respondFileOffer(senderId, tid, false);
         return;
     }
 
     if (isImage || isVoice) {
         const qint64 limit = isImage ? MAX_AUTO_ACCEPT_IMAGE_BYTES : MAX_AUTO_ACCEPT_VOICE_BYTES;
         if (declared > limit) {
-            m_network->respondFileOffer(senderId, tid, false, m_recvPort);
+            m_network->respondFileOffer(senderId, tid, false);
             statusBar()->showMessage(
                 QStringLiteral("Odbijeno: %1 od %2 prelazi limit od %3 MB za automatsko prihvatanje.")
                     .arg(isImage ? "slika" : "glasovna poruka", displayNameFor(senderId))
@@ -1248,9 +1266,8 @@ void MainWindow::onFileOfferReceived(const QString &senderId, const QJsonObject 
         o.messageId = info.value("message_id").toString();
         o.channel = info.value("channel").isNull() ? QString() : info.value("channel").toString();
         m_pendingOffers.insert(tid, o);
-        m_recv->expect(tid, declared, isImage ? FileReceiveServer::Kind::Image : FileReceiveServer::Kind::Voice);
-        if (relay) m_recv->connectViaRelay(rh, rp, tid);
-        m_network->respondFileOffer(senderId, tid, true, m_recvPort);
+        m_recv->expect(tid, senderId, declared, isImage ? FileReceiver::Kind::Image : FileReceiver::Kind::Voice);
+        m_network->respondFileOffer(senderId, tid, true);
         m_plugins->dispatchFileOffer(senderId, info);
         return;
     }
@@ -1261,7 +1278,7 @@ void MainWindow::onFileOfferReceived(const QString &senderId, const QJsonObject 
         fromSender += q.first == senderId;
     }
     if (fromSender >= MAX_WAITING_OFFERS) {
-        m_network->respondFileOffer(senderId, tid, false, m_recvPort);
+        m_network->respondFileOffer(senderId, tid, false);
         return;
     }
     m_offerQueue.append({senderId, info});
@@ -1303,16 +1320,13 @@ void MainWindow::answerFileOffer(const QString &senderId, const QJsonObject &inf
         o.senderId = senderId;
         o.filename = info.value("filename").toString();
         m_pendingOffers.insert(tid, o);
-        m_recv->expect(tid, qint64(info.value("size").toDouble(-1)));
-        QString host;
-        int port = 0;
-        if (relayTarget(&host, &port)) m_recv->connectViaRelay(host, port, tid);
+        m_recv->expect(tid, senderId, qint64(info.value("size").toDouble(-1)));
     }
-    m_network->respondFileOffer(senderId, tid, accepted, m_recvPort);
+    m_network->respondFileOffer(senderId, tid, accepted);
     m_plugins->dispatchFileOffer(senderId, info);
 }
 
-void MainWindow::onFileResponseReceived(const QString &senderId, const QString &tid, bool accepted, int filePort) {
+void MainWindow::onFileResponseReceived(const QString &senderId, const QString &tid, bool accepted) {
     if (!m_pendingSends.contains(tid) || m_pendingSends.value(tid).targetId != senderId) return;
     const PendingSend ps = m_pendingSends.take(tid);
     if (!accepted) {
@@ -1320,14 +1334,7 @@ void MainWindow::onFileResponseReceived(const QString &senderId, const QString &
         cleanupEphemeral(ps.path);
         return;
     }
-    const Peer *peer = m_um->getPeer(ps.targetId);
-    if (!peer) return;
-    const QString peerIp = peer->ip;
-
-    FileSendTask *task = nullptr;
-    QString rh; int rp = 0;
-    if (relayTarget(&rh, &rp)) task = new FileSendTask(tid, ps.path, m_s.clientId(), rh, rp, this, tid);
-    else task = new FileSendTask(tid, ps.path, m_s.clientId(), peerIp, filePort > 0 ? filePort : m_recvPort, this);
+    auto *task = new FileSendTask(tid, ps.path, m_network->openFileStream(senderId), this);
     m_activeSends.insert(tid, task);
 
     const QString path = ps.path;
@@ -1434,12 +1441,21 @@ void MainWindow::toggleHostSession() {
         bool ok = false;
         const int port = QInputDialog::getInt(this, "Host Session", "Port servera:", m_s.serverPort(), 1024, 65535, 1, &ok);
         if (!ok) return;
-        m_dedicated = new ChatServer(port, this);
+        m_dedicated = new ChatServer(port, ChatServer::defaultDataDir(), this);
         connect(m_dedicated, &ChatServer::logMessage, this, [this](const QString &m) { statusBar()->showMessage(m, 4000); });
         if (m_dedicated->start()) {
             m_hostAction->setText(bc::tr("menu.host_session_stop"));
-            QMessageBox::information(this, "Host Session",
-                QStringLiteral("Server pokrenut na portu %1.\nOstali klijenti mogu da se povežu preko Podešavanja → Dedicated Central Server.").arg(port));
+            const QStringList ips = sysinfo::localIps();
+            const QString link = m_dedicated->createInvite(ips.isEmpty() ? QStringLiteral("127.0.0.1") : ips.first()).toLink();
+            QMessageBox box(QMessageBox::Information, "Host Session",
+                QStringLiteral("Server je pokrenut na portu %1.\n\nPošalji ovu pozivnicu samo ljudima koje želiš na serveru. Oni je unose u "
+                               "Podešavanja → Mreža:\n\n%2\n\nRanija pozivnica više ne važi; već primljeni uređaji ostaju.").arg(port).arg(link),
+                QMessageBox::Ok, this);
+            box.setTextFormat(Qt::PlainText);
+            box.setTextInteractionFlags(Qt::TextSelectableByMouse);
+            auto *copy = box.addButton("Kopiraj pozivnicu", QMessageBox::ActionRole);
+            box.exec();
+            if (box.clickedButton() == copy) QApplication::clipboard()->setText(link);
         } else {
             m_dedicated->deleteLater();
             m_dedicated = nullptr;
@@ -1465,6 +1481,7 @@ void MainWindow::openSettings() {
     const bool oldServer = m_s.useCentralServer();
     const QString oldHost = m_s.serverHost();
     const int oldPort = m_s.serverPort();
+    const QString oldKey = m_s.serverId() + m_s.serverInvite();
     const QString oldLang = m_s.language(), oldIface = m_s.networkInterfaceIp();
     dlg.applyToSettings();
     loadTheme();
@@ -1472,10 +1489,12 @@ void MainWindow::openSettings() {
     const QString av = loadAvatarB64();
     m_userList->updateSelf(m_s.nickname(), std::nullopt, av);
     m_board->setNickname(m_s.nickname());
+    m_network->shareSystemInfo = m_s.shareSystemInfo();
     m_network->setAvatar(av);
     if (m_network->nickname != m_s.nickname()) m_network->setNickname(m_s.nickname());
     applyGlobalHotkey();
-    const bool addressChanged = m_s.useCentralServer() && (oldHost != m_s.serverHost() || oldPort != m_s.serverPort());
+    const bool addressChanged = m_s.useCentralServer() && (oldHost != m_s.serverHost() || oldPort != m_s.serverPort()
+                                                               || oldKey != m_s.serverId() + m_s.serverInvite());
     if (oldServer != m_s.useCentralServer() || addressChanged || oldLang != m_s.language() || oldIface != m_s.networkInterfaceIp())
         QMessageBox::information(this, bc::tr("common.restart_title"), bc::tr("common.restart_note"));
 }

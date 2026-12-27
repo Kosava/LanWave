@@ -13,7 +13,11 @@ public:
     static Settings &instance();
 
     // Identitet
-    QString clientId();
+    QString serverId() const;         // očekivani ključ servera, iz pozivnice
+    QString serverInvite() const;     // tajna, dok je server ne prihvati
+    void setServerKey(const QString &id, const QString &invite);
+    bool shareSystemInfo() const;
+    void setShareSystemInfo(bool v);
     QString nickname() const;
     void setNickname(const QString &v);
     QString avatarPath() const;

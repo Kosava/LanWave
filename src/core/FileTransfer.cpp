@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QJsonDocument>
+#include <QTimer>
 #include <QtEndian>
 
 namespace bc {
@@ -27,106 +28,110 @@ static bool isWave(const QString &path) {
 }
 
 // ===================================================================== FileSendTask
-FileSendTask::FileSendTask(const QString &transferId, const QString &filepath, const QString &senderId,
-                           const QString &host, int port, QObject *parent, const QString &relayTransferId)
-    : QObject(parent), m_transferId(transferId), m_path(filepath), m_senderId(senderId), m_host(host),
-      m_relayId(relayTransferId), m_port(port) {
-    QFileInfo fi(filepath);
-    m_total = fi.exists() ? fi.size() : 0;
-    m_sock = new QTcpSocket(this);
-    connect(m_sock, &QTcpSocket::connected, this, &FileSendTask::onConnected);
-    connect(m_sock, &QTcpSocket::bytesWritten, this, &FileSendTask::onBytesWritten);
-    connect(m_sock, &QAbstractSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
-        if (!m_done && !m_canceled) emit error(m_transferId, m_sock->errorString());
+static constexpr qint64 SendWindow = 1024 * 1024;
+static constexpr int MaxSessions = 64;
+
+FileSendTask::FileSendTask(const QString &transferId, const QString &filepath, QSslSocket *socket, QObject *parent)
+    : QObject(parent), m_transferId(transferId), m_path(filepath), m_total(QFileInfo(filepath).size()), m_sock(socket) {
+    if (!m_sock) return;
+    m_sock->setParent(this);
+    connect(m_sock, &QSslSocket::encrypted, this, &FileSendTask::sendHeader);
+    connect(m_sock, &QSslSocket::encryptedBytesWritten, this, &FileSendTask::pump);
+    connect(m_sock, &QSslSocket::readyRead, this, &FileSendTask::onReply);
+    connect(m_sock, &QSslSocket::errorOccurred, this, [this] { if (m_sock) fail(m_sock->errorString()); });
+    connect(m_sock, &QSslSocket::disconnected, this, [this] { fail(QStringLiteral("Primalac nije potvrdio prijem fajla.")); });
+}
+
+void FileSendTask::start() {
+    if (!m_sock) {
+        QTimer::singleShot(0, this, [this] { fail(QStringLiteral("Korisnik nije dostupan.")); });
+        return;
+    }
+    QTimer::singleShot(2 * HANDSHAKE_TIMEOUT_MS, this, [this] {
+        if (!m_started) fail(QStringLiteral("Veza sa korisnikom nije uspostavljena."));
     });
+    if (m_sock->isEncrypted()) sendHeader();
 }
 
-FileSendTask::~FileSendTask() {
-    if (m_file.isOpen()) m_file.close();
+void FileSendTask::fail(const QString &message) {
+    if (std::exchange(m_done, true)) return;
+    m_file.close();
+    if (m_sock) m_sock->abort();
+    emit error(m_transferId, message);
 }
 
-void FileSendTask::start() { m_sock->connectToHost(m_host, quint16(m_port)); }
 void FileSendTask::pause() { m_paused = true; }
 void FileSendTask::resume() {
     if (m_paused) { m_paused = false; pump(); }
 }
 void FileSendTask::cancel() {
-    m_canceled = true;
-    m_sock->abort();
-    if (m_file.isOpen()) m_file.close();
+    if (std::exchange(m_done, true)) return;
+    m_file.close();
+    if (m_sock) m_sock->abort();
     emit canceled(m_transferId);
 }
 
-void FileSendTask::onConnected() {
-    if (!m_relayId.isEmpty())
-        m_sock->write(toLine({{"role", "send"}, {"transfer_id", m_relayId}}));
-    const QByteArray header = QJsonDocument(QJsonObject{
-        {"transfer_id", m_transferId},
-        {"filename", QFileInfo(m_path).fileName()},
-        {"size", double(m_total)},
-        {"sender_id", m_senderId},
-    }).toJson(QJsonDocument::Compact);
+void FileSendTask::sendHeader() {
+    if (m_done || std::exchange(m_started, true)) return;
+    m_file.setFileName(m_path);
+    if (!m_file.open(QIODevice::ReadOnly)) {
+        fail(QStringLiteral("Ne mogu da otvorim fajl: %1").arg(m_file.errorString()));
+        return;
+    }
+    const QByteArray header = QJsonDocument(QJsonObject{{"transfer_id", m_transferId}, {"filename", QFileInfo(m_path).fileName()},
+                                                        {"size", double(m_total)}}).toJson(QJsonDocument::Compact);
     char lenBuf[4];
     qToBigEndian<quint32>(quint32(header.size()), lenBuf);
     m_sock->write(lenBuf, 4);
     m_sock->write(header);
-    m_file.setFileName(m_path);
-    if (!m_file.open(QIODevice::ReadOnly)) {
-        emit error(m_transferId, QStringLiteral("Ne mogu da otvorim fajl: %1").arg(m_file.errorString()));
-        m_sock->abort();
-        return;
-    }
     pump();
 }
 
 void FileSendTask::pump() {
-    if (m_paused || m_canceled || !m_file.isOpen() || m_done) return;
-    const QByteArray chunk = m_file.read(FILE_CHUNK_SIZE);
-    if (chunk.isEmpty()) {
-        m_file.close();
-        m_done = true;
-        emit finished(m_transferId);
-        m_sock->disconnectFromHost();
+    if (!m_started || m_paused || m_done || !m_file.isOpen()) return;
+    const auto waiting = [this] { return m_sock->bytesToWrite() + m_sock->encryptedBytesToWrite(); };
+    while (waiting() < SendWindow && !m_file.atEnd()) {
+        const QByteArray chunk = m_file.read(FILE_CHUNK_SIZE);
+        if (chunk.isEmpty()) { fail(QStringLiteral("Greška pri čitanju fajla: %1").arg(m_file.errorString())); return; }
+        m_sock->write(chunk);
+    }
+    emit progress(m_transferId, qBound<qint64>(0, m_file.pos() - waiting(), m_total), m_total);
+}
+
+// Gotovo je tek kad primalac javi da je fajl sačuvan.
+void FileSendTask::onReply() {
+    m_reply += m_sock->read(256);
+    if (m_done || !m_reply.contains('\n')) return;
+    QJsonObject reply;
+    if (!parseJsonObject(m_reply.left(m_reply.indexOf('\n')), &reply) || !reply.value("ok").toBool()) {
+        fail(QStringLiteral("Primalac nije sačuvao fajl."));
         return;
     }
-    m_sock->write(chunk);
+    m_done = true;
+    m_file.close();
+    m_sock->disconnectFromHost();
+    emit progress(m_transferId, m_total, m_total);
+    emit finished(m_transferId);
 }
 
-void FileSendTask::onBytesWritten(qint64 n) {
-    m_sent += n;
-    emit progress(m_transferId, m_sent, m_total);
-    if (!m_paused && !m_canceled && m_sock->bytesToWrite() < qint64(FILE_CHUNK_SIZE) * 2) pump();
-}
-
-// ===================================================================== FileReceiveServer
-FileReceiveServer::FileReceiveServer(const QString &downloadDir, QObject *parent)
-    : QObject(parent), m_dir(downloadDir) {
+// ===================================================================== FileReceiver
+FileReceiver::FileReceiver(const QString &downloadDir, QObject *parent) : QObject(parent), m_dir(downloadDir) {
     QDir().mkpath(m_dir);
-    m_server = new QTcpServer(this);
-    connect(m_server, &QTcpServer::newConnection, this, &FileReceiveServer::onNewConnection);
 }
 
-FileReceiveServer::~FileReceiveServer() {
+FileReceiver::~FileReceiver() {
+    for (auto it = m_sessions.begin(); it != m_sessions.end(); ++it) it.key()->disconnect(this);
     qDeleteAll(m_sessions);
 }
 
-int FileReceiveServer::start() {
-    if (!m_server->listen(QHostAddress::AnyIPv4, TCP_FILE_PORT)) m_server->listen(QHostAddress::AnyIPv4, 0);
-    return m_server->serverPort();
-}
-
-void FileReceiveServer::onNewConnection() {
-    while (m_server->hasPendingConnections()) {
-        QTcpSocket *s = m_server->nextPendingConnection();
-        s->setParent(this);
-        registerSession(s);
-    }
-}
-
-void FileReceiveServer::registerSession(QTcpSocket *s) {
-    m_sessions.insert(s, new Session);
-    connect(s, &QTcpSocket::readyRead, this, [this, s] { onReadyRead(s); });
-    connect(s, &QTcpSocket::disconnected, this, [this, s] {
+void FileReceiver::accept(QSslSocket *s, const QString &senderId) {
+    if (m_sessions.size() >= MaxSessions) { s->abort(); return; }
+    s->setParent(this);
+    auto *session = new Session;
+    session->senderId = senderId;
+    m_sessions.insert(s, session);
+    connect(s, &QSslSocket::readyRead, this, [this, s] { onReadyRead(s); });
+    connect(s, &QSslSocket::disconnected, this, [this, s] {
         if (Session *sess = m_sessions.take(s)) {
             const QString tid = sess->transferId;
             delete sess;
@@ -138,6 +143,11 @@ void FileReceiveServer::registerSession(QTcpSocket *s) {
         }
         s->deleteLater();
     });
+    QTimer::singleShot(HANDSHAKE_TIMEOUT_MS, s, [this, s] {
+        const Session *sess = m_sessions.value(s);
+        if (sess && sess->stage != Session::Body) s->abort();
+    });
+    QTimer::singleShot(0, s, [this, s] { onReadyRead(s); });
 }
 
 // Ime fajla od nepoverljivog pošiljaoca: bez putanje, bez znakova nevažećih na Windowsu
@@ -173,16 +183,7 @@ static QString uniquePath(const QString &dir, const QString &name) {
     return {};
 }
 
-void FileReceiveServer::connectViaRelay(const QString &host, int port, const QString &transferId) {
-    auto *s = new QTcpSocket(this);
-    registerSession(s);
-    connect(s, &QTcpSocket::connected, this, [s, transferId] {
-        s->write(toLine({{"role", "recv"}, {"transfer_id", transferId}}));
-    });
-    s->connectToHost(host, quint16(port));
-}
-
-void FileReceiveServer::fail(QTcpSocket *s, const QString &tid, const QString &msg) {
+void FileReceiver::fail(QSslSocket *s, const QString &tid, const QString &msg) {
     Session *sess = m_sessions.take(s);
     const QString acceptedId = sess ? sess->transferId : QString();
     delete sess;
@@ -191,7 +192,7 @@ void FileReceiveServer::fail(QTcpSocket *s, const QString &tid, const QString &m
     emit error(tid.isEmpty() ? QStringLiteral("?") : tid, msg);
 }
 
-void FileReceiveServer::finishSession(QTcpSocket *s) {
+void FileReceiver::finishSession(QSslSocket *s) {
     Session *sess = m_sessions.value(s);
     if (!sess) return;
     const QString tid = sess->transferId;
@@ -215,11 +216,12 @@ void FileReceiveServer::finishSession(QTcpSocket *s) {
     }
     sess->file.setAutoRemove(false);
     delete m_sessions.take(s);
-    emit finished(tid, path);
+    s->write(toLine({{"ok", true}}));
     s->disconnectFromHost();
+    emit finished(tid, path);
 }
 
-void FileReceiveServer::onReadyRead(QTcpSocket *s) {
+void FileReceiver::onReadyRead(QSslSocket *s) {
     Session *sess = m_sessions.value(s, nullptr);
     if (!sess) return;
     sess->buffer += s->readAll();
@@ -252,11 +254,12 @@ void FileReceiveServer::onReadyRead(QTcpSocket *s) {
             return;
         }
         const bool known = m_expected.contains(tid);
-        const Expected expected = m_expected.take(tid);
-        if (m_requireExpected && !known) {
+        const Expected expected = m_expected.value(tid);
+        if (!known || expected.senderId != sess->senderId) {
             fail(s, tid, QStringLiteral("Nepoznat ili neodobren transfer - odbijeno"));
             return;
         }
+        m_expected.remove(tid);
         sess->transferId = tid;
         if (expected.size >= 0 && size != expected.size) {
             fail(s, tid, QStringLiteral("Veličina fajla se ne slaže sa ponudom - odbijeno"));

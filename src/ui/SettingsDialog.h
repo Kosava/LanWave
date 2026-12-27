@@ -36,11 +36,11 @@ public:
     QComboBox *themeCombo = nullptr, *languageCombo = nullptr, *interfaceCombo = nullptr;
     QKeySequenceEdit *hotkeyEdit = nullptr;
     QRadioButton *p2pRadio = nullptr, *serverRadio = nullptr;
-    QLineEdit *serverHostEdit = nullptr, *avatarPathEdit = nullptr;
+    QLineEdit *serverHostEdit = nullptr, *inviteEdit = nullptr, *avatarPathEdit = nullptr;
     QSpinBox *serverPortSpin = nullptr, *autoAwayMinutesSpin = nullptr;
     QCheckBox *receiptsCheck = nullptr;
     QCheckBox *mentionCheck = nullptr, *unreadCheck = nullptr, *autoAwayCheck = nullptr, *soundCheck = nullptr,
-              *saveHistoryCheck = nullptr;
+              *saveHistoryCheck = nullptr, *shareInfoCheck = nullptr;
     QSlider *volumeSlider = nullptr;
     QListWidget *blockedList = nullptr;
     QLabel *hotkeyStatusLabel = nullptr;

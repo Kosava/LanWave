@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(LanWave VERSION 1.3.0 LANGUAGES CXX)
+project(LanWave VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,6 +20,7 @@ option(LANWAVE_BUILD_PLUGINS "Build example plugins" ON)
 option(LANWAVE_ENABLE_X11_HOTKEY "Native X11 global hotkey (Linux)" ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Network Multimedia Sql)
+find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 
 # ----------------------------------------------------------------- X11 hotkey
 set(LANWAVE_HAVE_X11 OFF)
@@ -52,7 +53,8 @@ target_include_directories(lanwave_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(lanwave_lib PUBLIC
     LANWAVE_VERSION_STR="${PROJECT_VERSION}")
 target_link_libraries(lanwave_lib PUBLIC
-    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Multimedia Qt6::Sql)
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Multimedia Qt6::Sql
+    PRIVATE OpenSSL::Crypto)
 if(LANWAVE_HAVE_X11)
     target_compile_definitions(lanwave_lib PUBLIC LANWAVE_HAVE_X11=1)
     target_link_libraries(lanwave_lib PUBLIC X11::X11)
@@ -118,6 +120,15 @@ if(WIN32 AND TARGET lanwave)
         message(WARNING "windeployqt nije pronađen - instaler NEĆE sadržati Qt DLL-ove. "
                         "Dodaj <Qt>/bin u PATH ili podesi CMAKE_PREFIX_PATH.")
     endif()
+endif()
+
+# Qt učitava OpenSSL tek pri pokretanju, pa ga windeployqt ne kopira.
+if(WIN32)
+    file(GLOB LANWAVE_OPENSSL_DLLS "${OPENSSL_INCLUDE_DIR}/../bin/libssl-3*.dll" "${OPENSSL_INCLUDE_DIR}/../bin/libcrypto-3*.dll")
+    if(NOT LANWAVE_OPENSSL_DLLS)
+        message(WARNING "OpenSSL DLL fajlovi nisu pronađeni - instaler neće moći da uspostavi šifrovane veze.")
+    endif()
+    install(FILES ${LANWAVE_OPENSSL_DLLS} DESTINATION ${LANWAVE_BIN_DEST})
 endif()
 
 # ----------------------------------------------------------------- plugins

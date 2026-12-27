@@ -15,6 +15,7 @@ public:
                    const QString &selfAvatarB64 = QString(), QWidget *parent = nullptr);
 
     std::function<bool(const QString &)> isIgnoredFn = [](const QString &) { return false; };
+    std::function<bool(const QString &)> isVerifiedFn = [](const QString &) { return false; };
     std::function<bool(const QString &)> isBlockedFn = [](const QString &) { return false; };
 
     void updateSelf(std::optional<QString> nickname = std::nullopt, std::optional<QString> status = std::nullopt,

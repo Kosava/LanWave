@@ -1,6 +1,6 @@
-# LanWave protokol 2 (predlog)
+# LanWave protokol 2
 
-Status: predlog za verziju 2.0, još nije u programu. Nije kompatibilan sa 1.x.
+Važeći opis za verziju 2.0. Nije kompatibilan sa 1.x.
 
 ## Šta štiti, a šta ne
 
@@ -54,10 +54,12 @@ Uređaj svakih 5 s šalje broadcast:
 ```
 
 To je samo nagoveštaj gde se uređaj nalazi. Nadimak, status i odjava idu tek kroz TLS vezu, pa niko ne može
-lažnim UDP paketom da promeni ime ili „ugasi” drugog korisnika. IP adresa može da se unese i ručno.
+lažnim UDP paketom da promeni ime ili „ugasi” drugog korisnika. Mrežni sloj ume da se poveže i
+na ručno zadatu IP adresu, ali za to još nema polja u programu.
 
-- Između dva uređaja postoji jedna stalna veza. Prisutnost je stanje te veze.
-- Ako obe strane istovremeno otvore vezu, ostaje ona koju je otvorio uređaj sa manjim ID-jem.
+- Između dva uređaja postoji stalna veza. Prisutnost je stanje te veze.
+- Vezu otvara uređaj sa manjim ID-jem. Drugi pokušava tek ako čuje tri objave, a veze i dalje nema.
+- Ako ipak nastanu dve veze, obe važe; svaka strana šalje jednom od njih.
 - Svaka strana šalje `heartbeat` na 10 s. Posle 30 s tišine veza se prekida.
 
 ## Poruke
@@ -65,7 +67,7 @@ lažnim UDP paketom da promeni ime ili „ugasi” drugog korisnika. IP adresa m
 Prva poruka u oba smera je `hello`:
 
 ```json
-{"type":"hello","nickname":"Ana","status":"online","device":"desktop","caps":["voice","files"]}
+{"type":"hello","nickname":"Ana","status":"online","focus_active":true,"device":"desktop","caps":["voice","files"]}
 ```
 
 `device` je `desktop` ili `phone`. Podaci o računaru (sistem, procesor, memorija, korisničko ime) se ne šalju
@@ -79,7 +81,9 @@ dok ih korisnik sam ne uključi. Avatar ide posebnom porukom.
 | `reaction`, `pin` | `message_id`, `channel`*, `emoji` ili `pinned` |
 | `receipt` | `message_id`, `channel`*, `read` |
 | `status`, `avatar`, `typing`, `buzz` | po jedno polje ili nijedno |
-| `file_offer`, `file_accept`, `file_reject` | `transfer_id`, uz ponudu `filename`, `size`, `sha256`, `kind` |
+| `file_offer` | `file_info`: `transfer_id`, `filename`, `size`; za slike i glas i `is_image` ili `is_voice`, `message_id`, `channel` |
+| `file_accept`, `file_reject` | `transfer_id` |
+| `tunnel`, `roster`, `ack` | samo između klijenta i servera |
 | `board_post`, `board_sync` | objave |
 | `ping`, `pong`, `heartbeat`, `bye`, `error` | održavanje veze |
 | `call_*` | rezervisano za pozive (3.0) |
@@ -92,9 +96,10 @@ dok ih korisnik sam ne uključi. Avatar ide posebnom porukom.
 
 ## Fajlovi
 
-Primalac prihvata ponudu, a pošiljalac otvara posebnu vezu `lanwave-file/2` ka istom uređaju. Šalje jedan
-red sa `transfer_id` i zatim tačno `size` bajtova. Primalac proverava ID pošiljaoca, veličinu i `sha256`
-pre nego što fajl dobije pravo ime.
+Primalac prihvata ponudu, a pošiljalac otvara posebnu vezu `lanwave-file/2` ka istom uređaju. Šalje
+dužinu zaglavlja (4 bajta, big-endian), JSON zaglavlje (`transfer_id`, `filename`, `size`) i zatim tačno `size` bajtova.
+Primalac proverava ID pošiljaoca i veličinu pre nego što fajl dobije pravo ime, pa odgovara sa `{"ok":true}`.
+Tek tada je slanje uspelo. Ispravnost bajtova na putu čuva TLS, pa posebna kontrolna suma nije potrebna.
 
 ## Server
 
@@ -102,9 +107,10 @@ pre nego što fajl dobije pravo ime.
 - Ulaz je preko pozivnice: `lanwave://192.168.1.10:53010#<ID servera>.<tajna>`. Klijent iz nje zna koji ključ
   da očekuje, pa ni prvo povezivanje ne može da se presretne.
 - Klijent šalje tajnu u prvom `hello`. Server čuva samo njen heš i pamti ID uređaja, pa pozivnica više nije
-  potrebna. Administrator može da poništi pozivnicu ili ukloni uređaj.
-- Server svakoj prosleđenoj poruci sam upisuje `from` na osnovu ključa pošiljaoca.
-- **Privatne poruke, fajlovi i dogovor o pozivu idu kroz tunel.** Server obema stranama daje jednokratan broj,
+  potrebna. Važi samo poslednja napravljena pozivnica. Uklanjanje uređaja poništava i nju,
+  da se uklonjeni uređaj ne vrati sa novim ključem.
+- Server svakoj prosleđenoj poruci sam upisuje `id` na osnovu ključa pošiljaoca.
+- **Privatne poruke, fajlovi i dogovor o pozivu idu kroz tunel.** Server obema stranama daje jednokratan broj (`ticket`),
   one ga pošalju na port 53011 i zatim kroz tu vezu otvore svoj TLS. Proveravaju ID jedna drugoj direktno, a
   server prenosi samo šifrovane bajtove.
 - Kanale i oglasnu tablu server čita, jer ih on deli članovima.
@@ -125,7 +131,8 @@ ID dokazuje da je to isti uređaj kao ranije, ali ne i čiji je. Zato:
 ## Prelazak sa 1.x
 
 Stari razgovori ostaju u istoriji i pretrazi. Pošto stari ID ničim nije dokazan, program ga ne povezuje sam sa
-novim; korisnik može ručno da spoji dva razgovora.
+novim; ručno spajanje razgovora još ne postoji. Spisak blokiranih i omiljenih
+korisnika iz 1.x zato takođe ne važi za nove ID-jeve.
 
 ## Pozivi (3.0)
 

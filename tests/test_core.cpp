@@ -6,7 +6,10 @@
 #include "config/Settings.h"
 #include "core/ChatHistory.h"
 #include "core/I18n.h"
+#include "core/Identity.h"
 #include "core/INetwork.h"
+#include "core/KnownPeers.h"
+#include "core/ServerAccess.h"
 #include "core/ServerClientNetwork.h"
 #include "core/NetworkInterfaces.h"
 #include "core/SystemInfo.h"
@@ -16,7 +19,7 @@ using namespace bc;
 
 class SimulatedClient : public ServerClientNetwork {
 public:
-    using ServerClientNetwork::ServerClientNetwork;
+    explicit SimulatedClient(UserManager *um) : ServerClientNetwork(um, Identity(), "Alen", ServerAddress()) {}
     using INetwork::retryPending;
     using INetwork::acknowledge;
     using INetwork::requeueAll;
@@ -41,7 +44,7 @@ private slots:
 
     void outbox_reconnect() {
         UserManager users("self");
-        SimulatedClient client(&users, "self", "Alen", "localhost", 1);
+        SimulatedClient client(&users);
         QSignalSpy changes(&client, &INetwork::pendingChanged);
         client.sendPrivateMessage("a", "prva", "a1");
         client.sendPrivateMessage("b", "druga", "b1");
@@ -116,9 +119,12 @@ private slots:
 
     void settings_roundtrip() {
         Settings &s = settings();
-        const QString id1 = s.clientId();
-        QCOMPARE(id1.size(), 36);
-        QCOMPARE(s.clientId(), id1);
+        QVERIFY(!s.shareSystemInfo());
+        s.setServerKey("abc", "tajna");
+        QCOMPARE(s.serverInvite(), QString("tajna"));
+        s.setServerKey("abc", QString());
+        QCOMPARE(s.serverId(), QString("abc"));
+        QVERIFY(s.serverInvite().isEmpty());
         s.setNickname("Alen");
         QCOMPARE(s.nickname(), QString("Alen"));
         QCOMPARE(s.theme(), QString("light_default"));
@@ -241,7 +247,7 @@ private slots:
 
     void outbox_waits_for_confirmation() {
         UserManager users("self");
-        SimulatedClient client(&users, "self", "Alen", "localhost", 1);
+        SimulatedClient client(&users);
         client.setAckTimeout(40);
         client.ready = {"a", "tih"};
         client.sendPrivateMessage("a", "x", "m1");
@@ -259,6 +265,73 @@ private slots:
         client.sent.clear();
         QTRY_COMPARE(client.unconfirmedCount() + client.pendingCount(), 0);   // odustaje posle više pokušaja
         QCOMPARE(client.sent.size(), ACK_MAX_ATTEMPTS);
+    }
+
+    void identity_is_permanent() {
+        QTemporaryDir d;
+        const QString path = d.filePath("a/identity.pem");
+        const Identity first = Identity::load(path);
+        QVERIFY(first.isValid() && isDeviceId(first.id()));
+#ifndef Q_OS_WIN
+        QCOMPARE(QFile::permissions(path) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+#endif
+        QCOMPARE(Identity::load(path).id(), first.id());
+        QVERIFY(Identity::load(d.filePath("b.pem")).id() != first.id());
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("pokvareno");
+        f.close();
+        const Identity next = Identity::load(path);
+        QVERIFY(next.isValid() && next.id() != first.id());
+        QCOMPARE(QDir(d.filePath("a")).entryList({"identity.pem.ostecen-*"}).size(), 1);
+    }
+
+    void verification_code_matches_both_sides() {
+        const QString a(64, 'a'), b(64, 'b');
+        const QString code = verificationCode(a, b);
+        // Nezavisno izračunato: int(sha256("lanwave-verify-2"+a+b)) % 10**60
+        QCOMPARE(code, QString("40404 62470 43565 94987 88698 73291 56699 87102 66377 10189 49043 43635"));
+        QCOMPARE(verificationCode(b, a), code);
+        QVERIFY(verificationCode(a, QString(64, 'c')) != code);
+    }
+
+    void invites_and_devices() {
+        QTemporaryDir d;
+        ServerAccess access(d.filePath("access.json"));
+        const QString secret = access.createInvite(), ana(64, 'a'), eva(64, 'e');
+        const ServerAddress a = ServerAddress::parse(ServerAddress{"10.0.0.5", ana, secret, 53010}.toLink() + "\n");
+        QCOMPARE(a.host, QString("10.0.0.5"));
+        QCOMPARE(a.port, 53010);
+        QCOMPARE(a.serverId, ana);
+        QCOMPARE(a.secret, secret);
+        for (const char *bad : {"", "http://x:1#a.b", "lanwave://10.0.0.5#x.y", "lanwave://10.0.0.5:53010"})
+            QVERIFY(!ServerAddress::parse(bad).isValid());
+        QVERIFY(!access.admit(eva, "pogresno", "Eva") && !access.admit(eva, "", "Eva"));
+        QVERIFY(access.admit(ana, secret, "Ana") && access.allows(ana) && !access.allows(eva));
+        QFile f(d.filePath("access.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY(!f.readAll().contains(secret.toUtf8()));   // čuva se samo heš
+        const QString newer = access.createInvite();
+        QVERIFY(!access.admit(eva, secret, "Eva"));
+        QVERIFY(access.remove(ana) && !access.allows(ana));
+        QVERIFY(!access.admit(ana, newer, "Ana"));   // uklonjen se ne vraća starom pozivnicom
+    }
+
+    void known_devices_warn_about_same_name() {
+        QTemporaryDir d;
+        const QString path = d.filePath("k.json");
+        {
+            KnownPeers k(path);
+            QVERIFY(!k.remember("1", "Ana"));
+            QVERIFY(!k.remember("1", "Ana"));
+            QVERIFY(!k.remember("2", "Bora"));
+            QVERIFY(k.remember("3", " ana "));
+            QVERIFY(k.remember("2", "ANA"));   // preimenovanje
+            k.setVerified("1", true);
+        }
+        KnownPeers k(path);
+        QVERIFY(k.isVerified("1") && !k.isVerified("3"));
+        QVERIFY(!k.remember("3", " ana "));   // upozorava samo jednom
     }
 
     void user_manager() {
@@ -322,7 +395,6 @@ private slots:
     void protocol_constants() {
         QCOMPARE(UDP_DISCOVERY_PORT, 53000);
         QCOMPARE(TCP_MESSAGE_PORT, 53001);
-        QCOMPARE(TCP_FILE_PORT, 53002);
         QCOMPARE(DEFAULT_SERVER_PORT, 53010);
         QCOMPARE(TCP_FILE_RELAY_PORT, 53011);
         QCOMPARE(MAIN_CHANNEL, QString("Main Channel"));

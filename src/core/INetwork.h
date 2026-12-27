@@ -8,6 +8,8 @@
 #include <QString>
 #include <QTimer>
 
+class QSslSocket;
+
 namespace bc {
 
 class INetwork : public QObject {
@@ -25,12 +27,11 @@ public:
     QString status = QStringLiteral("online");
     QString avatarB64;
     bool windowActive = true;
+    bool shareSystemInfo = false;    // ime računara, sistem, procesor... samo ako korisnik dozvoli
 
     virtual void start() = 0;
     virtual void stop() = 0;
     virtual bool isServerMode() const { return false; }
-    virtual int fileRelayPort() const { return 0; }
-    virtual QString fileRelayHost() const { return QString(); }
     virtual int listenPort() const { return 0; }
 
     // --- slanje ---
@@ -50,7 +51,9 @@ public:
     virtual void sendPing(const QString &targetId) = 0;
     virtual void sendBuzz(const QString &targetId) = 0;
     virtual void sendFileOffer(const QString &targetId, const QJsonObject &fileInfo) = 0;
-    virtual void respondFileOffer(const QString &targetId, const QString &transferId, bool accepted, int filePort = -1) = 0;
+    virtual void respondFileOffer(const QString &targetId, const QString &transferId, bool accepted) = 0;
+    // Nova šifrovana veza za jedan fajl; šalje se tek posle signala encrypted(). Može biti nullptr.
+    virtual QSslSocket *openFileStream(const QString &targetId) = 0;
     virtual void postToBoard(const QJsonObject &post) = 0;
     virtual void syncBoardTo(const QString &targetId, const QJsonArray &posts) { Q_UNUSED(targetId); Q_UNUSED(posts); }
     virtual void broadcastStatus(const QString &status) = 0;
@@ -90,7 +93,8 @@ signals:
     void pongReceived(const QString &clientId, int latencyMs);
     void buzzReceived(const QString &senderId);
     void fileOfferReceived(const QString &senderId, const QJsonObject &fileInfo);
-    void fileResponseReceived(const QString &senderId, const QString &transferId, bool accepted, int filePort);
+    void fileResponseReceived(const QString &senderId, const QString &transferId, bool accepted);
+    void fileStreamReceived(QSslSocket *socket, const QString &senderId);   // pošiljalac je proveren
     void boardPostReceived(const QJsonObject &post);
     void boardSyncReceived(const QJsonArray &posts);
     void reactionReceived(const QString &senderId, const QString &channel, const QString &messageId, const QString &emoji);

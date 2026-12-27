@@ -1,4 +1,6 @@
 #include "SettingsDialog.h"
+#include "../core/ServerAccess.h"
+#include <QScrollArea>
 #include "../config/Constants.h"
 #include "../core/GlobalHotkey.h"
 #include "../core/I18n.h"
@@ -125,6 +127,10 @@ QWidget *SettingsDialog::buildNetworkTab() {
     serverPortSpin = new QSpinBox;
     serverPortSpin->setRange(1024, 65535);
     serverPortSpin->setValue(m_s.serverPort());
+    inviteEdit = new QLineEdit;
+    inviteEdit->setPlaceholderText(m_s.serverId().isEmpty() ? QStringLiteral("lanwave://…")
+                                                            : QStringLiteral("Server je već podešen; nalepi novu pozivnicu za promenu"));
+    serverForm->addRow("Pozivnica:", inviteEdit);
     serverForm->addRow(bc::tr("settings.server_host"), serverHostEdit);
     serverForm->addRow(bc::tr("settings.server_port"), serverPortSpin);
     netLayout->addLayout(serverForm);
@@ -132,6 +138,10 @@ QWidget *SettingsDialog::buildNetworkTab() {
     note->setWordWrap(true);
     netLayout->addWidget(note);
     layout->addWidget(netGroup);
+    shareInfoCheck = new QCheckBox("Drugima prikaži podatke o ovom računaru");
+    shareInfoCheck->setToolTip("Ime računara, sistem, procesor, memorija i korisničko ime");
+    shareInfoCheck->setChecked(m_s.shareSystemInfo());
+    layout->addWidget(shareInfoCheck);
 
     auto *ifaceGroup = new QGroupBox(bc::tr("settings.network_interface"));
     auto *ifaceLayout = new QVBoxLayout(ifaceGroup);
@@ -161,13 +171,19 @@ QWidget *SettingsDialog::buildNetworkTab() {
     adv->addRow(bc::tr("settings.your_ip"), ipLabel);
     adv->addRow(bc::tr("settings.udp_port"), new QLabel(QString::number(UDP_DISCOVERY_PORT)));
     adv->addRow(bc::tr("settings.tcp_msg_port"), new QLabel(QString::number(TCP_MESSAGE_PORT)));
-    adv->addRow(bc::tr("settings.tcp_file_port"), new QLabel(QString::number(TCP_FILE_PORT)));
     auto *note2 = new QLabel(bc::tr("settings.advanced_note"));
     note2->setWordWrap(true);
     adv->addRow(note2);
     layout->addWidget(advGroup);
     layout->addStretch(1);
-    return w;
+    auto *scroll = new QScrollArea;   // sadržaj je viši od prozora
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(w);
+    scroll->viewport()->setAutoFillBackground(false);   // pozadinu daje tema
+    w->setAutoFillBackground(false);
+    return scroll;
 }
 
 QWidget *SettingsDialog::buildAboutTab() {
@@ -328,6 +344,18 @@ void SettingsDialog::applyToSettings() {
     const QString host = serverHostEdit->text().trimmed();
     m_s.setServerHost(host.isEmpty() ? QStringLiteral("127.0.0.1") : host);
     m_s.setServerPort(serverPortSpin->value());
+    m_s.setShareSystemInfo(shareInfoCheck->isChecked());
+    if (const QString link = inviteEdit->text().trimmed(); !link.isEmpty()) {
+        const ServerAddress a = ServerAddress::parse(link);
+        if (a.isValid()) {
+            m_s.setServerHost(a.host);
+            m_s.setServerPort(a.port);
+            m_s.setServerKey(a.serverId, a.secret);
+            m_s.setUseCentralServer(true);
+        } else {
+            QMessageBox::warning(this, bc::tr("settings.title"), "Pozivnica nije ispravna. Kopiraj ceo tekst koji počinje sa lanwave://");
+        }
+    }
     m_s.setNetworkInterfaceIp(interfaceCombo->currentData().toString());
     m_s.setReadReceipts(receiptsCheck->isChecked());
     m_s.setNotifyOnMention(mentionCheck->isChecked());

@@ -15,6 +15,7 @@ endfunction()
 
 lanwave_add_test(test_core)
 lanwave_add_test(test_network)
+lanwave_add_test(test_files)
 lanwave_add_test(test_hotkey)
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test_ui.cpp)
     lanwave_add_test(test_ui)

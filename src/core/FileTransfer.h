@@ -1,11 +1,11 @@
-// TCP transfer fajlova: [4B BE dužina][JSON header][sirovi bajtovi].
+// Prenos fajla kroz šifrovanu vezu: [4B BE dužina][JSON header][sirovi bajtovi], pa potvrda primaoca {"ok":true}.
 #pragma once
 #include <QFile>
 #include <QTemporaryFile>
 #include <QHash>
 #include <QObject>
-#include <QTcpServer>
-#include <QTcpSocket>
+#include <QPointer>
+#include <QSslSocket>
 
 namespace bc {
 
@@ -18,10 +18,8 @@ QString imageExtension(const QString &path);
 class FileSendTask : public QObject {
     Q_OBJECT
 public:
-    FileSendTask(const QString &transferId, const QString &filepath, const QString &senderId,
-                 const QString &host, int port, QObject *parent = nullptr,
-                 const QString &relayTransferId = QString());
-    ~FileSendTask() override;
+    // Preuzima soket (INetwork::openFileStream); šalje kad veza postane šifrovana.
+    FileSendTask(const QString &transferId, const QString &filepath, QSslSocket *socket, QObject *parent = nullptr);
 
     void start();
     void pause();
@@ -36,35 +34,34 @@ signals:
     void canceled(const QString &transferId);
 
 private:
-    void onConnected();
+    void sendHeader();
     void pump();
-    void onBytesWritten(qint64 n);
+    void onReply();
+    void fail(const QString &message);
 
-    QString m_transferId, m_path, m_senderId, m_host, m_relayId;
-    int m_port;
-    bool m_paused = false, m_canceled = false, m_done = false;
+    QString m_transferId, m_path;
+    bool m_paused = false, m_started = false, m_done = false;
     QFile m_file;
-    qint64 m_sent = 0, m_total = 0;
-    QTcpSocket *m_sock;
+    qint64 m_total = 0;
+    QByteArray m_reply;
+    QPointer<QSslSocket> m_sock;
 };
 
-class FileReceiveServer : public QObject {
+class FileReceiver : public QObject {
     Q_OBJECT
 public:
-    explicit FileReceiveServer(const QString &downloadDir, QObject *parent = nullptr);
-    ~FileReceiveServer() override;
+    explicit FileReceiver(const QString &downloadDir, QObject *parent = nullptr);
+    ~FileReceiver() override;
 
-    int start();       // vraća stvarni port
-    void connectViaRelay(const QString &host, int port, const QString &transferId);
     QString downloadDir() const { return m_dir; }
-    // Bezbednost: primaju se samo transferi koje je korisnik prihvatio (ili auto-prihvatio).
-    // Svaki expect() važi za jedan transfer; nepoznat transfer_id se odbija.
-    // Veličina mora da bude ista kao u ponudi, a slika i glas moraju to zaista i da budu.
+    // Primaju se samo transferi koje je korisnik prihvatio (ili auto-prihvatio), i to od istog uređaja
+    // koji ih je ponudio. Svaki expect() važi za jedan transfer. Veličina mora da bude ista kao u ponudi,
+    // a slika i glas moraju to zaista i da budu.
     enum class Kind { File, Image, Voice };
-    void expect(const QString &transferId, qint64 size = -1, Kind kind = Kind::File) {
-        m_expected.insert(transferId, {size, kind});
+    void expect(const QString &transferId, const QString &senderId, qint64 size = -1, Kind kind = Kind::File) {
+        m_expected.insert(transferId, {senderId, size, kind});
     }
-    void setRequireExpected(bool on) { m_requireExpected = on; }
+    void accept(QSslSocket *socket, const QString &senderId);   // INetwork::fileStreamReceived
 
 signals:
     void transferFailed(const QString &transferId, const QString &message);
@@ -78,25 +75,21 @@ private:
         enum Stage { HeaderLen, Header, Body } stage = HeaderLen;
         QByteArray buffer;
         quint32 headerLen = 0;
-        QString transferId;
+        QString transferId, senderId;
         qint64 size = 0;
         qint64 received = 0;
         QString fileName;
         Kind kind = Kind::File;
         QTemporaryFile file;
     };
-    struct Expected { qint64 size = -1; Kind kind = Kind::File; };
+    struct Expected { QString senderId; qint64 size = -1; Kind kind = Kind::File; };
     QHash<QString, Expected> m_expected;
-    bool m_requireExpected = true;
-    void onNewConnection();
-    void registerSession(QTcpSocket *s);
-    void onReadyRead(QTcpSocket *s);
-    void fail(QTcpSocket *s, const QString &tid, const QString &msg);
-    void finishSession(QTcpSocket *s);
+    void onReadyRead(QSslSocket *s);
+    void fail(QSslSocket *s, const QString &tid, const QString &msg);
+    void finishSession(QSslSocket *s);
 
     QString m_dir;
-    QTcpServer *m_server;
-    QHash<QTcpSocket *, Session *> m_sessions;
+    QHash<QSslSocket *, Session *> m_sessions;
 };
 
 } // namespace bc

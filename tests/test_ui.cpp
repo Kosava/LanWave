@@ -16,6 +16,7 @@
 #include "ui/MainWindow.h"
 #include "ui/ThemeManager.h"
 #include "ui/UserInfoDialog.h"
+#include "ui/UserListWidget.h"
 #include "ui/ImageViewerDialog.h"
 #include "ui/MessageBoardWidget.h"
 #include "ui/SettingsDialog.h"
@@ -668,6 +669,46 @@ private slots:
             if (b->text().contains("Odbij sve")) { b->click(); break; }
         QCOMPARE(w->waitingOffers(), 0);
         QVERIFY(!w->offerBox());
+    }
+    void verify_person_and_same_nickname() {
+        const QString first(64, '1'), second(64, '2');
+        UserInfoDialog dlg("Ana", {{"nickname", "Ana"}, {"verify_code", verificationCode(first, second)}, {"verified", false}});
+        QSignalSpy changed(&dlg, &UserInfoDialog::verifiedChanged);
+        auto *code = dlg.findChild<QLabel *>("verifyCode");
+        QVERIFY(code);
+        QCOMPARE(QString(code->text()).remove(QRegularExpression("\\s")).size(), 60);
+        dlg.findChild<QCheckBox *>("verifyCheck")->click();
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(changed[0][0].toBool());
+        QVERIFY(!UserInfoDialog("Ja", {{"nickname", "Ja"}, {"is_self", true}}).findChild<QLabel *>("verifyCode"));
+
+        auto *main = w->chatTabs()->mainRoom();
+        w->userManager()->upsertPeer(first, "Zorica", "", 0);
+        QVERIFY(!plain(main).contains("već koristi drugi uređaj"));
+        w->userManager()->upsertPeer(second, "zorica", "", 0);
+        QVERIFY(plain(main).contains("„zorica” već koristi drugi uređaj"));
+        w->userManager()->removePeer(first);
+        w->userManager()->removePeer(second);
+    }
+    void invite_fills_server_settings() {
+        const QString id(64, 'a');
+        ThemeManager themes;
+        SettingsDialog dlg(settings(), themes, {}, nullptr);
+        auto *tabs = dlg.findChild<QTabWidget *>();
+        for (int i = 0; i < tabs->count(); ++i)
+            if (tabs->widget(i)->isAncestorOf(dlg.inviteEdit)) tabs->setCurrentIndex(i);
+        dlg.show();
+        QVERIFY2(dlg.inviteEdit->height() >= dlg.inviteEdit->minimumSizeHint().height(), "polje za pozivnicu je zgnječeno");
+        dlg.inviteEdit->setText("  lanwave://10.0.0.7:53999#" + id + ".tajna  ");
+        dlg.applyToSettings();
+        QCOMPARE(settings().serverHost(), QString("10.0.0.7"));
+        QCOMPARE(settings().serverPort(), 53999);
+        QCOMPARE(settings().serverId(), id);
+        QCOMPARE(settings().serverInvite(), QString("tajna"));
+        QVERIFY(settings().useCentralServer());
+        QVERIFY(!settings().shareSystemInfo());
+        settings().setUseCentralServer(false);
+        settings().setServerKey({}, {});
     }
     void links_survive_markdown() {
         const QString star = processLine("https://a.rs/*x*/b **jako**");

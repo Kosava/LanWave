@@ -12,7 +12,6 @@ inline const QString ORG_NAME = QStringLiteral("LanWave");
 // --- P2P (serverless) portovi ---
 constexpr int UDP_DISCOVERY_PORT = 53000;
 constexpr int TCP_MESSAGE_PORT = 53001;
-constexpr int TCP_FILE_PORT = 53002;
 
 // --- Dedicated server mode ---
 constexpr int DEFAULT_SERVER_PORT = 53010;
@@ -26,6 +25,8 @@ constexpr int HEARTBEAT_INTERVAL_MS = 10000;   // server mod: klijent javlja da 
 constexpr int HEARTBEAT_TIMEOUT_MS = 30000;    // bez ijedne poruke -> veza je mrtva
 constexpr int ACK_TIMEOUT_MS = 10000;          // bez potvrde prijema -> pošalji ponovo
 constexpr int ACK_MAX_ATTEMPTS = 5;
+constexpr int HANDSHAKE_TIMEOUT_MS = 10000;    // TLS veza koja se ne uspostavi
+constexpr int MAX_AVATAR_CHARS = 512 * 1024;
 constexpr int LOGIN_TIMEOUT_MS = 10000;        // veza koja se ne prijavi (HELLO)
 constexpr int FILE_CHUNK_SIZE = 65536;
 
@@ -68,7 +69,7 @@ inline const QString MSG_FILE_ACCEPT = QStringLiteral("file_accept");
 inline const QString MSG_FILE_REJECT = QStringLiteral("file_reject");
 inline const QString MSG_BOARD_POST = QStringLiteral("board_post");
 inline const QString MSG_BOARD_SYNC = QStringLiteral("board_sync");
-inline const QString MSG_STATUS_UPDATE = QStringLiteral("status_update");
+inline const QString MSG_STATUS_UPDATE = QStringLiteral("status");
 inline const QString MSG_AVATAR = QStringLiteral("avatar");
 inline const QString MSG_REACTION = QStringLiteral("reaction");
 inline const QString MSG_PIN = QStringLiteral("pin");
@@ -78,6 +79,7 @@ inline const QString MSG_RECEIPT = QStringLiteral("receipt");
 inline const QString MSG_TYPING = QStringLiteral("typing");
 inline const QString MSG_ROSTER = QStringLiteral("roster");
 inline const QString MSG_HEARTBEAT = QStringLiteral("heartbeat");
+inline const QString MSG_TUNNEL = QStringLiteral("tunnel");
 inline const QString MSG_ACK = QStringLiteral("ack");
 inline const QString MSG_ERROR = QStringLiteral("error");
 

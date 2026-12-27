@@ -5,7 +5,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSysInfo>
-#include <QUuid>
 #include <algorithm>
 
 namespace bc {
@@ -15,10 +14,7 @@ Settings &Settings::instance() {
     return s;
 }
 
-Settings::Settings() : m_qs(ORG_NAME, APP_NAME) {
-    if (!m_qs.contains(QStringLiteral("client_id")))
-        m_qs.setValue(QStringLiteral("client_id"), QUuid::createUuid().toString(QUuid::WithoutBraces));
-}
+Settings::Settings() : m_qs(ORG_NAME, APP_NAME) {}
 
 bool Settings::boolValue(const char *key, bool def) const {
     const QVariant v = m_qs.value(QLatin1String(key), def);
@@ -28,14 +24,15 @@ bool Settings::boolValue(const char *key, bool def) const {
     return v.toBool();
 }
 
-QString Settings::clientId() {
-    QString val = m_qs.value(QStringLiteral("client_id")).toString();
-    if (val.isEmpty()) {
-        val = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        m_qs.setValue(QStringLiteral("client_id"), val);
-    }
-    return val;
+QString Settings::serverId() const { return m_qs.value(QStringLiteral("server_id")).toString(); }
+QString Settings::serverInvite() const { return m_qs.value(QStringLiteral("server_invite")).toString(); }
+void Settings::setServerKey(const QString &id, const QString &invite) {
+    m_qs.setValue(QStringLiteral("server_id"), id);
+    if (invite.isEmpty()) m_qs.remove(QStringLiteral("server_invite"));
+    else m_qs.setValue(QStringLiteral("server_invite"), invite);
 }
+bool Settings::shareSystemInfo() const { return boolValue("share_system_info", false); }
+void Settings::setShareSystemInfo(bool v) { m_qs.setValue(QStringLiteral("share_system_info"), v); }
 
 QString Settings::nickname() const {
     QString def = QSysInfo::machineHostName();
