@@ -74,6 +74,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), m_s(settings()) {
 
     buildUi();
     wireNetworkSignals();
+    setupCalls();
     loadTheme();
     m_plugins->discoverAndLoad();
 
@@ -221,6 +222,7 @@ void MainWindow::buildUi() {
     connect(m_userList, &UserListWidget::pingRequested, this, &MainWindow::pingUser);
     connect(m_userList, &UserListWidget::sendFileRequested, this, &MainWindow::onFileSendRequested);
     connect(m_userList, &UserListWidget::sendImageRequested, this, &MainWindow::onImageSendRequested);
+    connect(m_userList, &UserListWidget::callRequested, this, &MainWindow::startCall);
     connect(m_userList, &UserListWidget::openPrivateChatRequested, this, &MainWindow::openPrivateChat);
     connect(m_userList, &UserListWidget::sendBuzzRequested, this, &MainWindow::sendBuzz);
     connect(m_userList, &UserListWidget::showInfoRequested, this, &MainWindow::showUserInfo);
@@ -452,6 +454,32 @@ void MainWindow::wireNetworkSignals() {
         statusBar()->showMessage(QStringLiteral("Prijem fajla nije uspeo: %1").arg(msg), 8000);
     });
     connect(m_recv, &FileReceiver::finished, this, &MainWindow::onFileTransferFinished);
+}
+
+// ======================================================================= pozivi
+void MainWindow::setupCalls() {
+    m_calls = new CallManager(m_network, this);
+    m_calls->isAllowedFn = [this](const QString &id) { return !m_blocked.contains(id) && !m_ignored.contains(id) && m_um->getPeer(id); };
+    m_callWindow = new CallWindow(m_calls, [this](const QString &id) { return displayNameFor(id); }, this);
+    m_callWindow->ring = [this] { m_sound.playBuzz(); };
+    connect(m_calls, &CallManager::stateChanged, this, [this] {
+        if (m_calls->state() == CallManager::State::Incoming)
+            showNotification("Dolazni poziv", QStringLiteral("%1 te zove.").arg(displayNameFor(m_calls->peerId())));
+    });
+    connect(m_calls, &CallManager::ended, this, [this](const QString &peer, const QString &text, bool missed) {
+        statusBar()->showMessage(text, 5000);
+        if (!missed) return;
+        const QString name = displayNameFor(peer);
+        m_tabs->mainRoom()->appendMessage("Sistem", QStringLiteral("Propušten poziv: %1.").arg(name), false, true);
+        showNotification("Propušten poziv", name);
+    });
+}
+
+void MainWindow::startCall(const QString &clientId) {
+    const Peer *p = m_um->getPeer(clientId);
+    if (!p || p->status == STATUS_OFFLINE) statusBar()->showMessage("Korisnik nije dostupan.", 5000);
+    else if (!p->canCall) statusBar()->showMessage("Korisnikov program ne podržava pozive.", 5000);
+    else if (!m_calls->call(clientId)) statusBar()->showMessage("Poziv trenutno nije moguć.", 5000);
 }
 
 // ======================================================================= messages
@@ -768,6 +796,11 @@ bool MainWindow::tryHandleCommand(const QString &text, const QString &channel, c
         else sys(QStringLiteral("Korisnik „%1” nije pronađen.").arg(rest.trimmed()));
         return true;
     }
+    if (cmd == "call") {
+        if (const Peer *p = findPeerByName(rest)) startCall(QString(p->clientId));
+        else sys(QStringLiteral("Korisnik „%1” nije pronađen.").arg(rest.trimmed()));
+        return true;
+    }
     if (cmd == "join") {
         const QString name = rest.trimmed();
         if (name.isEmpty()) sys("Upotreba: /join <naziv_kanala>");
@@ -782,7 +815,7 @@ bool MainWindow::tryHandleCommand(const QString &text, const QString &channel, c
     }
     if (cmd == "help") {
         sys("Komande: /nick <ime>, /ping <korisnik>, /msg <korisnik> <tekst>, /whois <korisnik>, "
-            "/me <akcija>, /buzz <korisnik>, /join <kanal>, /clear, /help");
+            "/me <akcija>, /buzz <korisnik>, /call <korisnik>, /join <kanal>, /clear, /help");
         return true;
     }
     sys(QStringLiteral("Nepoznata komanda: /%1. Ukucaj /help za listu komandi.").arg(cmd));
@@ -1075,7 +1108,7 @@ QStringList MainWindow::imageRecipients(const QString &target, bool direct) cons
     QStringList ids;
     for (const auto &peer : m_um->allPeers()) {
         if (direct && peer.clientId != target) continue;
-        if (peer.status != STATUS_OFFLINE && !m_blocked.contains(peer.clientId)) ids << peer.clientId;
+        if (peer.status != STATUS_OFFLINE && peer.canReceiveFiles && !m_blocked.contains(peer.clientId)) ids << peer.clientId;
     }
     return ids;
 }
@@ -1652,6 +1685,7 @@ void MainWindow::closeEvent(QCloseEvent *ev) {
         ev->ignore();
         return;
     }
+    m_calls->hangUp();
     m_plugins->unloadAll();
     m_network->stop();
     if (m_dedicated) m_dedicated->stop();

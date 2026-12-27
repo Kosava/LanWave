@@ -34,6 +34,7 @@ public:
     void sendBuzz(const QString &targetId) override;
     void sendFileOffer(const QString &targetId, const QJsonObject &fileInfo) override;
     void respondFileOffer(const QString &targetId, const QString &transferId, bool accepted) override;
+    void sendCallMessage(const QString &targetId, const QJsonObject &message) override { toPeer(targetId, message); }
     void postToBoard(const QJsonObject &post) override;
 
 protected:

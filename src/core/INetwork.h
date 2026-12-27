@@ -54,6 +54,7 @@ public:
     virtual void respondFileOffer(const QString &targetId, const QString &transferId, bool accepted) = 0;
     // Nova šifrovana veza za jedan fajl; šalje se tek posle signala encrypted(). Može biti nullptr.
     virtual QSslSocket *openFileStream(const QString &targetId) = 0;
+    virtual void sendCallMessage(const QString &targetId, const QJsonObject &message) = 0;
     virtual void postToBoard(const QJsonObject &post) = 0;
     virtual void syncBoardTo(const QString &targetId, const QJsonArray &posts) { Q_UNUSED(targetId); Q_UNUSED(posts); }
     virtual void broadcastStatus(const QString &status) = 0;
@@ -95,6 +96,7 @@ signals:
     void fileOfferReceived(const QString &senderId, const QJsonObject &fileInfo);
     void fileResponseReceived(const QString &senderId, const QString &transferId, bool accepted);
     void fileStreamReceived(QSslSocket *socket, const QString &senderId);   // pošiljalac je proveren
+    void callMessageReceived(const QString &senderId, const QJsonObject &message);
     void boardPostReceived(const QJsonObject &post);
     void boardSyncReceived(const QJsonArray &posts);
     void reactionReceived(const QString &senderId, const QString &channel, const QString &messageId, const QString &emoji);

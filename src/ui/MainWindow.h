@@ -1,5 +1,6 @@
 // Glavni prozor: spaja mrežni sloj, plugine i UI komponente.
 #pragma once
+#include "CallWindow.h"
 #include "ChatWidget.h"
 #include "CustomTitleBar.h"
 #include "MessageBoardWidget.h"
@@ -62,12 +63,15 @@ public:
     QMessageBox *offerBox() const { return m_offerBox; }
     bool isIgnored(const QString &id) const { return m_ignored.contains(id); }
     bool isBlocked(const QString &id) const { return m_blocked.contains(id); }
+    CallManager *calls() const { return m_calls; }
+    CallWindow *callWindow() const { return m_callWindow; }
     ChatServer *dedicatedServer() const { return m_dedicated; }
 
     // Javne radnje (koriste ih meniji, komande i testovi)
     bool tryHandleCommand(const QString &text, const QString &channel = QString(), const QString &targetId = QString());
     void onChannelMessageSubmitted(const QString &channel, const QString &text);
     void onPrivateMessageSubmitted(const QString &targetId, const QString &text);
+    void startCall(const QString &clientId);
     void toggleIgnoreUser(const QString &clientId);
     void toggleBlockUser(const QString &clientId);
     void unblockUser(const QString &clientId);
@@ -107,6 +111,7 @@ private:
     void setupTray();
     void updateTrayIcon();
     void wireNetworkSignals();
+    void setupCalls();
     void setupAutoAway();
     void restoreFromAutoAway();
     void applyWindowTitle();
@@ -212,6 +217,8 @@ private:
     std::unique_ptr<ChatHistoryManager> m_history;
     std::unique_ptr<PluginManager> m_plugins;
     SoundManager m_sound;
+    CallManager *m_calls = nullptr;
+    CallWindow *m_callWindow = nullptr;
 
     ChatTabWidget *m_tabs = nullptr;
     UserListWidget *m_userList = nullptr;

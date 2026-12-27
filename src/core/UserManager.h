@@ -23,6 +23,7 @@ struct Peer {
     QString logonName;
     QString cpuInfo;
     int ramMb = -1;            // -1 = nepoznato
+    bool phone = false, canCall = false, canReceiveFiles = true;   // iz predstavljanja
     double lastSeen = 0;       // sekunde od epohe
 };
 

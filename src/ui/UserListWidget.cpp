@@ -1,5 +1,6 @@
 #include "UserListWidget.h"
 #include "Icons.h"
+#include "../config/Constants.h"
 #include "../config/Settings.h"
 #include "../core/I18n.h"
 
@@ -122,10 +123,14 @@ void UserListWidget::showContextMenu(const QPoint &pos) {
     menu.addAction(hdr)->setEnabled(false);
     menu.addSeparator();
     QAction *openChat = menu.addAction("💬  " + bc::tr("userlist.open_private_chat"));
+    QAction *call = menu.addAction("📞  Pozovi");
+    call->setEnabled(peer->canCall && peer->status != STATUS_OFFLINE && !blocked);
     auto *favorite = menu.addAction(isFavorite(id) ? "☆  Ukloni iz omiljenih" : "★  Dodaj u omiljene");
     QAction *ping = menu.addAction("📶  " + bc::tr("userlist.ping_user"));
     QAction *sendFile = menu.addAction("📎  " + bc::tr("userlist.send_file"));
     QAction *sendImage = menu.addAction("🖼️  " + bc::tr("userlist.send_image"));
+    sendFile->setEnabled(peer->canReceiveFiles);
+    sendImage->setEnabled(peer->canReceiveFiles);
     QAction *buzz = menu.addAction("🔔  " + bc::tr("userlist.send_buzz"));
     menu.addSeparator();
     QAction *info = menu.addAction("ℹ️  " + bc::tr("userlist.user_info"));
@@ -138,6 +143,7 @@ void UserListWidget::showContextMenu(const QPoint &pos) {
     QAction *a = menu.exec(mapToGlobal(pos));
     if (!a) return;
     if (a == openChat) emit openPrivateChatRequested(id);
+    else if (a == call) emit callRequested(id);
     else if (a == favorite) toggleFavorite(id);
     else if (a == ping) emit pingRequested(id);
     else if (a == sendFile) emit sendFileRequested(id);

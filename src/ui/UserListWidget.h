@@ -29,6 +29,7 @@ public:
 
 signals:
     void pingRequested(const QString &clientId);
+    void callRequested(const QString &clientId);
     void sendFileRequested(const QString &clientId);
     void sendImageRequested(const QString &clientId);
     void openPrivateChatRequested(const QString &clientId);

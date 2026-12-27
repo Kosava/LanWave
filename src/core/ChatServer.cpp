@@ -301,6 +301,10 @@ void ChatServer::handleHello(Handle *h, const QJsonObject &msg) {
         if (!v.isUndefined() && v.toString().size() <= (qstrcmp(key, "avatar") ? 128 : MAX_AVATAR_CHARS))
             h->info.insert(QLatin1String(key), v);
     }
+    QJsonArray caps;   // šta klijent ume: "voice", "files", "calls"
+    for (const QJsonValue &v : msg.value("caps").toArray())
+        if (caps.size() < 16 && v.isString() && v.toString().size() <= 32) caps.append(v);
+    if (!caps.isEmpty()) h->info.insert("caps", caps);
     if (first) {
         emit clientConnected(h->clientId);
         emit logMessage(QStringLiteral("Konekcija: %1 (%2)").arg(nickname, h->clientId));

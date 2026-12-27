@@ -1,4 +1,5 @@
 #include "PeerNetwork.h"
+#include "CallMedia.h"
 #include "SystemInfo.h"
 #include "../config/Constants.h"
 
@@ -133,7 +134,7 @@ void PeerNetwork::readLink(QSslSocket *s) {
 // ---------------------------------------------------------------- predstavljanje
 QJsonObject PeerNetwork::helloPayload() const {
     QJsonObject o{{"type", MSG_HELLO}, {"nickname", nickname}, {"status", status}, {"focus_active", windowActive},
-                  {"device", "desktop"}, {"caps", QJsonArray{"voice", "files"}}};
+                  {"device", "desktop"}, {"caps", CallMedia::available() ? QJsonArray{"voice", "files", "calls"} : QJsonArray{"voice", "files"}}};
     if (shareSystemInfo) {
         o.insert("hostname", sysinfo::hostName());
         o.insert("os", sysinfo::osInfo());
@@ -153,6 +154,12 @@ void PeerNetwork::acceptHello(const QString &id, const QJsonObject &info, const 
                      info.value("status").toString(STATUS_ONLINE).left(16), avatar, text("os"),
                      info.value("focus_active").toBool(true), text("logon_name"), text("cpu"),
                      info.value("ram_mb").toInt(-1));
+    if (Peer *p = m_um->getPeer(id)) {
+        p->phone = info.value("device").toString() == QLatin1String("phone");
+        const QJsonArray caps = info.value("caps").toArray();
+        p->canCall = caps.contains("calls");
+        p->canReceiveFiles = !info.contains("caps") || caps.contains("files");
+    }
 }
 
 // ---------------------------------------------------------------- prijem
@@ -201,6 +208,8 @@ void PeerNetwork::dispatch(const QString &sid, const QJsonObject &msg, Scope sco
         emit fileOfferReceived(sid, msg.value("file_info").toObject());
     } else if (type == MSG_FILE_ACCEPT || type == MSG_FILE_REJECT) {
         emit fileResponseReceived(sid, msg.value("transfer_id").toString(), type == MSG_FILE_ACCEPT);
+    } else if (type == MSG_CALL_OFFER || type == MSG_CALL_RINGING || type == MSG_CALL_ANSWER || type == MSG_CALL_END) {
+        emit callMessageReceived(sid, msg);
     } else if (type == MSG_BOARD_POST) {
         emit boardPostReceived(msg.value("post").toObject());
     } else if (type == MSG_BOARD_SYNC) {

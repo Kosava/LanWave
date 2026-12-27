@@ -1,6 +1,6 @@
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.28)
 
-project(LanWave VERSION 2.0.0 LANGUAGES CXX)
+project(LanWave VERSION 2.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,6 +17,7 @@ endif()
 
 option(LANWAVE_BUILD_TESTS "Build unit/integration tests" ON)
 option(LANWAVE_BUILD_PLUGINS "Build example plugins" ON)
+option(LANWAVE_ENABLE_CALLS "Audio calls (libdatachannel + Opus)" ON)
 option(LANWAVE_ENABLE_X11_HOTKEY "Native X11 global hotkey (Linux)" ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Network Multimedia Sql)
@@ -30,6 +31,43 @@ if(UNIX AND NOT APPLE AND LANWAVE_ENABLE_X11_HOTKEY)
         set(LANWAVE_HAVE_X11 ON)
     else()
         message(STATUS "libX11 not found - global hotkey disabled on Linux")
+    endif()
+endif()
+
+# ----------------------------------------------------------------- calls
+# Sistemske biblioteke imaju prednost; ako ih nema, preuzimaju se tačno zadate verzije.
+if(LANWAVE_ENABLE_CALLS)
+    include(FetchContent)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(OPUS QUIET IMPORTED_TARGET opus)
+        pkg_check_modules(APM QUIET IMPORTED_TARGET webrtc-audio-processing-1)   # uklanjanje eha
+    endif()
+    if(OPUS_FOUND)
+        set(LANWAVE_OPUS PkgConfig::OPUS)
+    else()
+        FetchContent_Declare(opus GIT_REPOSITORY https://github.com/xiph/opus.git GIT_TAG v1.5.2 GIT_SHALLOW ON
+            EXCLUDE_FROM_ALL)
+        set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+        set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+        FetchContent_MakeAvailable(opus)
+        set(LANWAVE_OPUS Opus::opus)
+    endif()
+    find_package(LibDataChannel 0.23 CONFIG QUIET)
+    if(LibDataChannel_FOUND)
+        set(LANWAVE_RTC LibDataChannel::LibDataChannel)
+    else()
+        set(BUILD_SHARED_LIBS OFF)
+        set(NO_WEBSOCKET ON CACHE BOOL "" FORCE)
+        set(NO_EXAMPLES ON CACHE BOOL "" FORCE)
+        set(NO_TESTS ON CACHE BOOL "" FORCE)
+        FetchContent_Declare(libdatachannel GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
+            GIT_TAG v0.24.5 GIT_SHALLOW ON EXCLUDE_FROM_ALL)
+        FetchContent_MakeAvailable(libdatachannel)
+        set(LANWAVE_RTC LibDataChannel::LibDataChannelStatic)
+    endif()
+    if(NOT APM_FOUND)
+        message(STATUS "webrtc-audio-processing-1 nije pronađen - pozivi rade bez uklanjanja eha")
     endif()
 endif()
 
@@ -55,6 +93,14 @@ target_compile_definitions(lanwave_lib PUBLIC
 target_link_libraries(lanwave_lib PUBLIC
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Multimedia Qt6::Sql
     PRIVATE OpenSSL::Crypto)
+if(LANWAVE_ENABLE_CALLS)
+    target_compile_definitions(lanwave_lib PUBLIC LANWAVE_HAVE_CALLS=1)
+    target_link_libraries(lanwave_lib PRIVATE ${LANWAVE_OPUS} ${LANWAVE_RTC})
+    if(APM_FOUND)
+        target_compile_definitions(lanwave_lib PRIVATE LANWAVE_HAVE_APM=1)
+        target_link_libraries(lanwave_lib PRIVATE PkgConfig::APM)
+    endif()
+endif()
 if(LANWAVE_HAVE_X11)
     target_compile_definitions(lanwave_lib PUBLIC LANWAVE_HAVE_X11=1)
     target_link_libraries(lanwave_lib PUBLIC X11::X11)
