@@ -82,10 +82,15 @@ bool Identity::parse(const QByteArray &pem) {
     return isValid();
 }
 
-Identity Identity::load(const QString &path) {
+bool secureConnectionsAvailable() {
     if (QSslSocket::availableBackends().contains(QStringLiteral("openssl"))
         && QSslSocket::activeBackend() != QLatin1String("openssl"))
         QSslSocket::setActiveBackend(QStringLiteral("openssl"));
+    return QSslSocket::activeBackend() == QLatin1String("openssl") && QSslSocket::supportsSsl();
+}
+
+Identity Identity::load(const QString &path) {
+    secureConnectionsAvailable();
     Identity me;
     QFile f(path);
     if (f.exists()) {

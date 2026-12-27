@@ -39,6 +39,13 @@ jobs:
       - name: Show failed tests
         if: failure()
         run: Get-Content build/tests/*.txt -Encoding utf8 | Select-String -Pattern "^PASS" -NotMatch
+      - name: Check installed files without Qt in PATH
+        run: |
+          cmake --install build --prefix "$pwd/stage"
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          $env:QT_PLUGIN_PATH = ""
+          & "$pwd/stage/lanwave-server.exe" --data "$pwd/stage-data" --invite | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build installer
         working-directory: build
         run: cpack -G NSIS

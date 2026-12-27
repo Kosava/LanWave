@@ -129,6 +129,8 @@ if(WIN32)
         message(WARNING "OpenSSL DLL fajlovi nisu pronađeni - instaler neće moći da uspostavi šifrovane veze.")
     endif()
     install(FILES ${LANWAVE_OPENSSL_DLLS} DESTINATION ${LANWAVE_BIN_DEST})
+    # Ni Qt dodatak za OpenSSL windeployqt ne kopira sam.
+    install(FILES "${_qt_bin_dir}/../plugins/tls/qopensslbackend.dll" DESTINATION ${LANWAVE_BIN_DEST}/tls)
 endif()
 
 # ----------------------------------------------------------------- plugins

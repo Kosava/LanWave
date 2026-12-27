@@ -32,6 +32,9 @@ QString deviceId(const QSslCertificate &cert);            // SHA-256 javnog klju
 bool isDeviceId(const QString &id);
 QString verificationCode(const QString &a, const QString &b);   // 12 grupa po 5 cifara, isto na obe strane
 
+// Bira OpenSSL u Qt-u. Vraća false ako ga nema: Qt-ov Windows dodatak (schannel) nije dovoljan za protokol 2.
+bool secureConnectionsAvailable();
+
 // TLS 1.3 sa obostranim ključevima. Ako je expectedId zadat, drugi ključ prekida vezu pre prve poruke.
 void useIdentity(QSslSocket *s, const Identity &me, const QList<QByteArray> &protocols,
                  const QString &expectedId = QString());

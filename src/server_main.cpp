@@ -1,6 +1,7 @@
 // LanWave - samostalni (headless) server: kanali i tunel za privatne poruke.
 // Upotreba: lanwave-server [port] [--invite | --list | --remove ID]
 #include "config/Constants.h"
+#include "core/Identity.h"
 #include "core/ChatServer.h"
 #include "core/SystemInfo.h"
 
@@ -44,6 +45,10 @@ int main(int argc, char *argv[]) {
     if (!ok || port < 1 || port > 65535 || pos.size() > 1) {
         std::fprintf(stderr, "Neispravan port: %s\n", pos.join(' ').toUtf8().constData());
         return 2;
+    }
+    if (!bc::secureConnectionsAvailable()) {
+        std::fprintf(stderr, "Nedostaju OpenSSL biblioteke ili Qt dodatak za OpenSSL. Instaliraj LanWave ponovo.\n");
+        return 3;
     }
     bc::ChatServer server(port, args.value("data"));
     const auto invite = [&] {

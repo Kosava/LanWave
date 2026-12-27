@@ -1,10 +1,12 @@
 // LanWave - ulazna tačka (Qt6 / C++).
 #include "config/Constants.h"
 #include "config/Settings.h"
+#include "core/Identity.h"
 #include "core/I18n.h"
 #include "core/Resources.h"
 #include "ui/MainWindow.h"
 
+#include <QMessageBox>
 #include <QApplication>
 #include <QIcon>
 #include <QDir>
@@ -60,6 +62,10 @@ int main(int argc, char *argv[]) {
     // Jezik se učitava PRE gradnje UI-ja (promena jezika traži restart).
     bc::i18n::setLanguage(bc::settings().language());
 
+    if (!bc::secureConnectionsAvailable()) {
+        QMessageBox::critical(nullptr, bc::APP_NAME, "Nedostaju OpenSSL biblioteke, pa LanWave ne može da se poveže. Instaliraj ga ponovo.");
+        return 3;
+    }
     bc::MainWindow window;
     QFileSystemWatcher watcher;
     auto activate = [&window, request] {
