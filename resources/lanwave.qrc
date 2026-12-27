@@ -1,0 +1,47 @@
+<RCC>
+    <qresource prefix="/">
+        <file>i18n/ar.json</file>
+        <file>i18n/bg.json</file>
+        <file>i18n/de.json</file>
+        <file>i18n/en.json</file>
+        <file>i18n/es.json</file>
+        <file>i18n/fr.json</file>
+        <file>i18n/hi.json</file>
+        <file>i18n/hu.json</file>
+        <file>i18n/id.json</file>
+        <file>i18n/it.json</file>
+        <file>i18n/ja.json</file>
+        <file>i18n/mk.json</file>
+        <file>i18n/pt.json</file>
+        <file>i18n/ro.json</file>
+        <file>i18n/ru.json</file>
+        <file>i18n/sr.json</file>
+        <file>i18n/tr.json</file>
+        <file>i18n/ur.json</file>
+        <file>i18n/zh.json</file>
+        <file>icons/smile.svg</file>
+        <file>icons/attach.svg</file>
+        <file>icons/image.svg</file>
+        <file>icons/mic.svg</file>
+        <file>icons/clear.svg</file>
+        <file>icons/down.svg</file>
+        <file>icons/find.svg</file>
+        <file>icons/refresh.svg</file>
+        <file>icons/send.svg</file>
+        <file>icons/lanwave.svg</file>
+        <file>sounds/buzz.wav</file>
+        <file>sounds/mention.wav</file>
+        <file>sounds/message.wav</file>
+        <file>themes/amoled_black.qss</file>
+        <file>themes/classic_blue.qss</file>
+        <file>themes/cyber_neon.qss</file>
+        <file>themes/dark_nord.qss</file>
+        <file>themes/gruvbox_dark.qss</file>
+        <file>themes/light_default.qss</file>
+        <file>themes/matrix_green.qss</file>
+        <file>themes/monokai.qss</file>
+        <file>themes/retro_beige.qss</file>
+        <file>themes/solarized_dark.qss</file>
+        <file>themes/solarized_light.qss</file>
+    </qresource>
+</RCC>

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=LanWave
+GenericName=LAN Chat
+Comment=LAN/network chat for local networks
+Comment[sr]=LAN/mrežni chat za lokalnu mrežu
+Exec=lanwave
+Icon=lanwave
+Terminal=false
+Categories=Network;Chat;InstantMessaging;Qt;
+Keywords=chat;lan;p2p;
+StartupWMClass=lanwave

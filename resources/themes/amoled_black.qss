@@ -1,0 +1,56 @@
+/* amoled_black.qss — minimalistička, čista crna (štedi bateriju na AMOLED ekranima) */
+* { font-family: "Segoe UI", "Noto Sans", sans-serif; font-size: 13px; outline: none; }
+
+QMainWindow, QDialog, QWidget#centralWidget { background-color: #000000; color: #e0e0e0; }
+
+QMenuBar { background-color: #050505; border-bottom: 1px solid #1a1a1a; }
+QMenuBar::item { color: #e0e0e0; }
+QMenuBar::item:selected { background-color: #1a1a1a; }
+QMenu { background-color: #050505; border: 1px solid #1a1a1a; color: #e0e0e0; }
+QMenu::item:selected { background-color: #4a90d9; color: #000000; }
+
+QToolBar, QStatusBar { background-color: #050505; border: none; color: #e0e0e0; }
+
+QTabWidget::pane { border: 1px solid #1a1a1a; background-color: #000000; }
+QTabBar::tab { background-color: #050505; border: 1px solid #1a1a1a; border-bottom: none;
+               padding: 6px 14px; color: #9a9a9a; }
+QTabBar::tab:selected { background-color: #141414; color: #ffffff; font-weight: 600; }
+QTabBar::tab:hover:!selected { background-color: #141414; }
+
+QTextEdit#chatHistory, QTextBrowser { background-color: #000000; border: 1px solid #1a1a1a; color: #e0e0e0; }
+QTextEdit#messageInput, QLineEdit { background-color: #0a0a0a; border: 1px solid #1a1a1a; color: #e0e0e0; }
+QTextEdit#messageInput:focus, QLineEdit:focus { border: 1px solid #4a90d9; }
+
+QPushButton { background-color: #4a90d9; color: #000000; border: 1px solid #3672b0; font-weight: 600; }
+QPushButton:hover { background-color: #6ba7e3; }
+QPushButton:pressed { background-color: #3672b0; }
+
+QListWidget#userList { background-color: #000000; border: 1px solid #1a1a1a; }
+QListWidget#userList::item:selected { background-color: #4a90d9; color: #000000; }
+QListWidget#userList::item:hover:!selected { background-color: #141414; }
+
+QDockWidget::title { background-color: #050505; padding: 4px; border-bottom: 1px solid #1a1a1a; color: #e0e0e0; }
+
+QProgressBar { border: 1px solid #1a1a1a; background-color: #000000; color: #e0e0e0; text-align: center; }
+QProgressBar::chunk { background-color: #4a90d9; }
+
+QComboBox { background-color: #0a0a0a; border: 1px solid #1a1a1a; color: #e0e0e0; padding: 3px 6px; }
+QComboBox QAbstractItemView { background-color: #0a0a0a; selection-background-color: #4a90d9; color: #000000; }
+
+QScrollBar:vertical { background: #000000; width: 12px; }
+QScrollBar::handle:vertical { background: #1a1a1a; min-height: 24px; }
+QScrollBar::handle:vertical:hover { background: #4a90d9; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+
+QSplitter::handle { background-color: #1a1a1a; }
+QGroupBox { border: 1px solid #1a1a1a; margin-top: 8px; padding-top: 8px; color: #e0e0e0; }
+QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
+
+/* --- Custom Title Bar --- */
+QWidget#titleBar { background-color: #050505; border-bottom: 1px solid #1a1a1a; }
+QLabel#titleIcon, QLabel#titleLabel { color: #e0e0e0; background: transparent; padding-left: 4px; }
+QToolButton#btnMinimize, QToolButton#btnMaximize, QToolButton#btnClose {
+    background-color: transparent; border: none; color: #e0e0e0; font-size: 13px;
+}
+QToolButton#btnMinimize:hover, QToolButton#btnMaximize:hover { background-color: #1a1a1a; }
+QToolButton#btnClose:hover { background-color: #cc3333; color: #ffffff; }

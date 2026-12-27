@@ -1,0 +1,21 @@
+# Build
+/build*/
+CMakeUserPresets.json
+compile_commands.json
+
+# makepkg
+/packaging/arch/pkg/
+/packaging/arch/src/
+/packaging/arch/build/
+*.pkg.tar.*
+
+# Python
+__pycache__/
+*.pyc
+
+# Editori
+.vscode/
+.idea/
+.cache/
+*.user
+*~

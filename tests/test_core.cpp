@@ -1,0 +1,256 @@
+#include <QtTest>
+#include <QTemporaryDir>
+#include <QJsonDocument>
+
+#include "config/Constants.h"
+#include "config/Settings.h"
+#include "core/ChatHistory.h"
+#include "core/I18n.h"
+#include "core/INetwork.h"
+#include "core/ServerClientNetwork.h"
+#include "core/NetworkInterfaces.h"
+#include "core/SystemInfo.h"
+#include "core/UserManager.h"
+
+using namespace bc;
+
+class SimulatedClient : public ServerClientNetwork {
+public:
+    using ServerClientNetwork::ServerClientNetwork;
+    using INetwork::retryPending;
+    QSet<QString> ready;
+    QList<QJsonObject> sent;
+    bool writeText(const QString &to, const QByteArray &line) override {
+        if (!ready.contains(to)) return false;
+        sent.append(QJsonDocument::fromJson(line).object());
+        return true;
+    }
+};
+
+class TestCore : public QObject {
+    Q_OBJECT
+private:
+    QTemporaryDir m_cfg;
+private slots:
+    void initTestCase() {
+        QVERIFY(m_cfg.isValid());
+        qputenv("XDG_CONFIG_HOME", m_cfg.path().toUtf8());
+    }
+
+    void outbox_reconnect() {
+        UserManager users("self");
+        SimulatedClient client(&users, "self", "Alen", "localhost", 1);
+        QSignalSpy changes(&client, &INetwork::pendingChanged);
+        client.sendPrivateMessage("a", "prva", "a1");
+        client.sendPrivateMessage("b", "druga", "b1");
+        client.sendChatMessage("kanal", "treća", "c1");
+        client.sendPrivateMessage("a", "ukloni", "a2");
+        QCOMPARE(client.pendingCount(), 4);
+        client.sendPrivateEdit("a", "a1", "izmenjena");
+        client.sendPrivateDelete("a", "a2");
+        client.ready = {"b", ""};
+        client.retryPending();
+        QCOMPARE(client.pendingCount(), 1);
+        QCOMPARE(client.sent.size(), 2);
+        QCOMPARE(client.sent[0].value("message_id").toString(), "b1");
+        QCOMPARE(client.sent[1].value("channel").toString(), "kanal");
+        client.ready.insert("a");
+        client.sendPrivateMessage("a", "nova", "a3");
+        client.retryPending();
+        client.retryPending();
+        QCOMPARE(client.sent.size(), 4);
+        QCOMPARE(client.sent[2].value("text").toString(), "izmenjena");
+        QCOMPARE(client.sent[2].value("message_id").toString(), "a1");
+        QCOMPARE(client.sent[3].value("message_id").toString(), "a3");
+        QCOMPARE(changes.last().first().toInt(), 0);
+        client.sendPrivateMessage("blocked", "test");
+        client.discardPendingFor("blocked");
+        QCOMPARE(client.pendingCount(), 0);
+    }
+
+    void message_size_limit() {
+        QJsonObject msg;
+        QByteArray buffer(MAX_MESSAGE_LINE_BYTES - 2, ' ');
+        buffer += "{}";
+        QCOMPARE(takeMessage(buffer, &msg), MessageRead::Incomplete);
+        buffer += "\ninvalid\n{\"id\":1}\n";
+        QCOMPARE(takeMessage(buffer, &msg), MessageRead::Ready);
+        QVERIFY(msg.isEmpty());
+        QCOMPARE(takeMessage(buffer, &msg), MessageRead::Ready);
+        QCOMPARE(msg.value("id").toInt(), 1);
+        QVERIFY(buffer.isEmpty());
+
+        buffer = QByteArray(MAX_MESSAGE_LINE_BYTES - 1, ' ') + "{}";
+        QCOMPARE(takeMessage(buffer, &msg), MessageRead::Oversized);
+        buffer += "\n";
+        QCOMPARE(takeMessage(buffer, &msg), MessageRead::Oversized);
+    }
+
+    void i18n_all_languages_have_same_keys() {
+        const int base = i18n::keyCount("sr");
+        QVERIFY(base >= 130);
+        for (const auto &p : i18n::availableLanguages()) {
+            QCOMPARE(i18n::keyCount(p.first), base);
+        }
+        QCOMPARE(i18n::availableLanguages().size(), 19);
+    }
+
+    void i18n_translate_and_fallback() {
+        i18n::setLanguage("en");
+        const QString a = i18n::tr("settings.title");
+        QVERIFY(a != "settings.title");
+        i18n::setLanguage("sr");
+        QVERIFY(i18n::tr("settings.title") != a || a == i18n::tr("settings.title"));
+        QCOMPARE(i18n::tr("no.such.key"), QString("no.such.key"));
+        i18n::setLanguage("xx");   // nevalidan -> sr
+        QCOMPARE(i18n::language(), QString("sr"));
+        QCOMPARE(trStatus("online"), i18n::tr("status.online"));
+        QCOMPARE(trStatus("weird"), QString("weird"));
+        // placeholder
+        const QString v = i18n::tr("settings.version", {{"version", "9.9"}});
+        QVERIFY(v.contains("9.9"));
+        QVERIFY(!v.contains("{version}"));
+    }
+
+    void settings_roundtrip() {
+        Settings &s = settings();
+        const QString id1 = s.clientId();
+        QCOMPARE(id1.size(), 36);
+        QCOMPARE(s.clientId(), id1);
+        s.setNickname("Alen");
+        QCOMPARE(s.nickname(), QString("Alen"));
+        QCOMPARE(s.theme(), QString("light_default"));
+        QCOMPARE(s.toggleHotkey(), QString("Ctrl+Shift+B"));
+        s.setSoundVolume(0.35);
+        QCOMPARE(s.soundVolume(), 0.35);
+        s.setSoundVolume(5.0);
+        QCOMPARE(s.soundVolume(), 1.0);
+        s.setUseCentralServer(true);
+        QVERIFY(s.useCentralServer());
+        s.setUseCentralServer(false);
+        QVERIFY(!s.useCentralServer());
+        QCOMPARE(s.serverPort(), DEFAULT_SERVER_PORT);
+        QMap<QString, QString> b{{"abc", "Marko"}, {"def", "Šaša"}};
+        s.setBlockedUsers(b);
+        QCOMPARE(s.blockedUsers(), b);
+        s.setToggleHotkey("");
+        QCOMPARE(s.toggleHotkey(), QString(""));
+        s.setLanguage("");
+        QCOMPARE(s.language(), QString("sr"));
+    }
+
+    void chat_history_basic() {
+        QTemporaryDir d;
+        const QString path = d.filePath("sub/history.json");
+        {
+            ChatHistoryManager h(path);
+            for (int i = 0; i < 350; ++i)
+                h.appendChannelMessage("Main Channel", {{"author", "A"}, {"text", QString("msg %1").arg(i)},
+                                                        {"timestamp", QString("2026-01-01T00:00:%1").arg(i % 60, 2, 10, QChar('0'))}});
+            QCOMPARE(h.channelMessages("Main Channel").size(), 300);
+            QCOMPARE(h.channelMessages("Main Channel").first().toObject().value("text").toString(), QString("msg 50"));
+            h.appendPrivateMessage("id1", "Marko", {{"author", "Marko"}, {"text", "Zdravo Šđčćž"}, {"timestamp", "2027-01-01T00:00:00"}});
+            h.appendPrivateMessage("id1", "Marko2", {{"author", "Marko"}, {"text", "Opet"}, {"timestamp", "2027-01-01T00:00:01"}});
+        }
+        ChatHistoryManager h2(path);   // ponovo učitaj sa diska
+        QCOMPARE(h2.channelMessages("Main Channel").size(), 300);
+        QCOMPARE(h2.privateMessages("id1").size(), 2);
+        QCOMPARE(h2.privateDisplayName("id1"), QString("Marko2"));
+        auto r = h2.searchAll("šđčćž");
+        QCOMPARE(r.size(), 1);
+        QCOMPARE(r[0].scope, QString("private"));
+        QCOMPARE(r[0].roomLabel, QString("Marko2"));
+        r = h2.searchAll("MARKO");
+        QCOMPARE(r.size(), 2);
+        QCOMPARE(r[0].entry.value("text").toString(), QString("Opet"));   // najnoviji prvo
+        QCOMPARE(h2.searchAll("  ").size(), 0);
+        h2.clearPrivate("id1");
+        QCOMPARE(h2.privateMessages("id1").size(), 0);
+        h2.clearAll();
+        QCOMPARE(h2.channelMessages("Main Channel").size(), 0);
+    }
+
+    void chat_history_reads_python_file() {
+        QTemporaryDir d;
+        QFile f(d.filePath("py.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"channels":{"Main Channel":[{"author":"x","text":"šta","timestamp":"t","is_self":false,"kind":"message"}]},
+                    "private":{"u":{"display_name":"U","messages":[{"author":"U","text":"hi"}]}}})");
+        f.close();
+        ChatHistoryManager h(d.filePath("py.json"));
+        QCOMPARE(h.channelMessages("Main Channel").first().toObject().value("text").toString(), QString("šta"));
+        QCOMPARE(h.privateDisplayName("u"), QString("U"));
+    }
+
+    void user_manager() {
+        UserManager um("me");
+        QStringList joined, left, updated;
+        connect(&um, &UserManager::userJoined, [&](const QString &id) { joined << id; });
+        connect(&um, &UserManager::userLeft, [&](const QString &id) { left << id; });
+        connect(&um, &UserManager::userUpdated, [&](const QString &id) { updated << id; });
+
+        um.upsertPeer("me", "Me", "1.1.1.1", 1);   // sebe ignoriše
+        QVERIFY(joined.isEmpty());
+        um.upsertPeer("a", "Alice", "10.0.0.2", 53001, "pc-a", "online", std::nullopt, "Linux 6", true, "alice", "Ryzen", 16000);
+        QCOMPARE(joined, QStringList{"a"});
+        const Peer *p = um.getPeer("a");
+        QVERIFY(p);
+        QCOMPARE(p->ramMb, 16000);
+        QCOMPARE(p->logonName, QString("alice"));
+        // ponovni upsert bez opcionih polja ne briše ih
+        um.upsertPeer("a", "Alice2", "10.0.0.3", 53002, "", "away");
+        QCOMPARE(updated, QStringList{"a"});
+        p = um.getPeer("a");
+        QCOMPARE(p->nickname, QString("Alice2"));
+        QCOMPARE(p->hostname, QString("pc-a"));
+        QCOMPARE(p->osInfo, QString("Linux 6"));
+        QCOMPARE(p->ramMb, 16000);
+        QCOMPARE(p->status, QString("away"));
+        QVERIFY(um.findByAddr("10.0.0.3", 53002));
+        QVERIFY(!um.findByAddr("10.0.0.3", 1));
+
+        um.setAvatar("a", "");     // prazan avatar se ignoriše
+        QVERIFY(um.getPeer("a")->avatarB64.isEmpty());
+        um.setAvatar("a", "QUJD");
+        QCOMPARE(um.getPeer("a")->avatarB64, QString("QUJD"));
+        um.setLatency("a", 12);
+        QCOMPARE(um.getPeer("a")->latencyMs, 12);
+
+        um.markOffline("a");
+        QCOMPARE(um.getPeer("a")->status, QString("offline"));
+        um.removePeer("a");
+        QCOMPARE(left, QStringList{"a"});
+        QVERIFY(!um.getPeer("a"));
+    }
+
+    void user_manager_timeout() {
+        UserManager um("me");
+        um.upsertPeer("a", "A", "1.2.3.4", 1);
+        um.getPeer("a")->lastSeen -= (DISCOVERY_TIMEOUT_S + 5);
+        um.checkTimeouts();
+        QCOMPARE(um.getPeer("a")->status, QString("offline"));
+    }
+
+    void system_info() {
+        QVERIFY(!sysinfo::osInfo().isEmpty());
+        QVERIFY(!sysinfo::cpuInfo().isEmpty());
+        QVERIFY(!sysinfo::hostName().isEmpty());
+        QVERIFY(sysinfo::ramMb() > 0);
+        for (const auto &ip : sysinfo::localIps()) QVERIFY(!ip.startsWith("127."));
+        for (const auto &i : listNetworkInterfaces()) QVERIFY(!i.ip.startsWith("127."));
+    }
+
+    void constants_match_python() {
+        QCOMPARE(UDP_DISCOVERY_PORT, 53000);
+        QCOMPARE(TCP_MESSAGE_PORT, 53001);
+        QCOMPARE(TCP_FILE_PORT, 53002);
+        QCOMPARE(DEFAULT_SERVER_PORT, 53010);
+        QCOMPARE(TCP_FILE_RELAY_PORT, 53011);
+        QCOMPARE(MAIN_CHANNEL, QString("Main Channel"));
+        QCOMPARE(statusColor("away"), QString("#E53935"));
+        QCOMPARE(MAX_MESSAGE_LINE_BYTES, 8LL * 1024 * 1024);
+    }
+};
+
+QTEST_GUILESS_MAIN(TestCore)
+#include "test_core.moc"

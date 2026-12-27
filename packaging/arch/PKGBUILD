@@ -1,0 +1,41 @@
+# Maintainer: Alen <10569739+Kosava@users.noreply.github.com>
+#
+# Lokalni PKGBUILD: gradi direktno iz ovog izvornog stabla (bez preuzimanja).
+#   cd packaging/arch
+#   makepkg -si          # izgradi i instaliraj
+#   makepkg              # samo izgradi lanwave-<ver>-<arch>.pkg.tar.zst
+#
+# NAPOMENA: licenca nije određena u projektu - podesi `license` pre distribucije.
+
+pkgname=lanwave
+pkgver=1.2.0
+pkgrel=1
+pkgdesc='LAN/network chat for local networks (Qt6, P2P + dedicated server, plugins)'
+arch=('x86_64' 'aarch64')
+url='https://example.invalid/lanwave'
+license=('custom')
+depends=('qt6-base' 'qt6-svg' 'qt6-multimedia' 'libx11' 'hicolor-icon-theme')
+makedepends=('cmake' 'ninja')
+optdepends=('qt6-multimedia-ffmpeg: audio backend for sounds and voice messages'
+            'qt6-multimedia-gstreamer: alternative audio backend')
+options=('!debug')
+source=()
+sha256sums=()
+
+_srcdir="$(realpath "$startdir/../..")"
+
+build() {
+  cmake -S "$_srcdir" -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DLANWAVE_BUILD_TESTS=OFF
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  if [[ -f "$_srcdir/LICENSE" ]]; then
+    install -Dm644 "$_srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  fi
+}
